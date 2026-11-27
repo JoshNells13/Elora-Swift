@@ -1,0 +1,72 @@
+# ==============================================================================
+# macOS
+# ==============================================================================
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# ==============================================================================
+# Xcode - User & Workspace State (mengandung username lokal & state IDE)
+# ==============================================================================
+xcuserdata/
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+project.xcworkspace/xcuserdata/
+
+# Build & DerivedData
+build/
+DerivedData/
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.xcarchive
+*.xcresult
+*.moved-aside
+*.xccheckout
+
+# Legacy Xcode user files
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+
+# ==============================================================================
+# Swift Package Manager & Dependency Managers
+# ==============================================================================
+.build/
+.swiftpm/xcode/package.xcworkspace/xcuserdata/
+Packages/
+Pods/
+Carthage/Build/
+
+# ==============================================================================
+# Secrets, Environment, Signing & Certificates (JANGAN pernah di-commit!)
+# ==============================================================================
+.env
+.env.*
+!.env.example
+*.p12
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+AuthKey_*.p8
+GoogleService-Info.plist
+Secrets.xcconfig
+Secrets.plist
+
+# ==============================================================================
+# Local Tools, AI Assistants & Editor Configs
+# ==============================================================================
+.agents/
+.gemini/
+.vscode/
+.cursor/
+*.log
