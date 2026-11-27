@@ -3,11 +3,11 @@ import Foundation
 // MARK: - Backend Configuration & Client (ERD & REST API v1)
 
 enum EloraDataSourceMode: String, CaseIterable, Codable {
-    case backendAPI = "ELORA Server (http://localhost:8000/api/v1)"
+    case backendAPI = "ELORA Server (http://127.0.0.1:8000/api/v1)"
 }
 
 struct EloraAPIConfig: Codable, Equatable {
-    var baseURLString: String = "http://localhost:8000/api/v1"
+    var baseURLString: String = "http://127.0.0.1:8000/api/v1"
     var bearerToken: String = ""
     var careRecipientId: Int = 1
     var deviceId: Int = 1
@@ -15,6 +15,16 @@ struct EloraAPIConfig: Codable, Equatable {
     var mode: EloraDataSourceMode = .backendAPI
     var simulateNetworkFailure: Bool = false
     var simulateWatchOffline: Bool = false
+    
+    var normalizedBaseURLString: String {
+        var trimmed = baseURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        return trimmed
+            .replacingOccurrences(of: "http://localhost:", with: "http://127.0.0.1:")
+            .replacingOccurrences(of: "http://localhost/", with: "http://127.0.0.1/")
+    }
 }
 
 enum EloraNetworkError: LocalizedError {
@@ -37,18 +47,24 @@ enum EloraNetworkError: LocalizedError {
     }
     
     static func userFriendlyMessage(from error: Error) -> String {
+        if error is CancellationError {
+            return "Permintaan dibatalkan. Silakan coba kembali."
+        }
+        
         if let networkError = error as? EloraNetworkError {
             return networkError.errorDescription ?? "Terjadi kendala sementara pada layanan. Silakan coba beberapa saat lagi."
         }
         
         if let urlError = error as? URLError {
             switch urlError.code {
+            case .cancelled:
+                return "Permintaan dibatalkan. Silakan coba kembali."
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
                 return "Tidak ada koneksi internet. Periksa Wi-Fi atau paket data Anda, lalu coba lagi."
             case .timedOut:
-                return "Koneksi terasa lambat dan waktu tunggu habis. Silakan coba lagi sebentar."
+                return "Koneksi terasa lambat dan waktu tunggu habis. Pastikan server Laravel Docker sedang berjalan lalu coba lagi."
             case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .secureConnectionFailed:
-                return "Layanan ELORA sedang tidak dapat dijangkau saat ini. Periksa koneksi internet Anda atau coba beberapa saat lagi."
+                return "Layanan ELORA sedang tidak dapat dijangkau saat ini. Pastikan container Docker backend berjalan di port 8000."
             default:
                 return "Koneksi internet sedang terganggu. Mohon periksa jaringan Anda dan coba lagi."
             }
@@ -57,10 +73,12 @@ enum EloraNetworkError: LocalizedError {
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain {
             switch nsError.code {
+            case NSURLErrorCancelled:
+                return "Permintaan dibatalkan. Silakan coba kembali."
             case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed:
                 return "Tidak ada koneksi internet. Periksa Wi-Fi atau paket data Anda, lalu coba lagi."
             case NSURLErrorTimedOut:
-                return "Koneksi terasa lambat dan waktu tunggu habis. Silakan coba lagi sebentar."
+                return "Koneksi terasa lambat dan waktu tunggu habis. Pastikan server Laravel Docker sedang berjalan lalu coba lagi."
             default:
                 return "Layanan ELORA sedang tidak dapat dijangkau saat ini. Mohon periksa jaringan Anda dan coba lagi."
             }
@@ -97,6 +115,9 @@ enum EloraNetworkError: LocalizedError {
             if lower.contains("email") && (lower.contains("taken") || lower.contains("already") || lower.contains("sudah")) {
                 return "Alamat email ini sudah terdaftar. Gunakan email lain atau masuk menggunakan akun yang sudah ada."
             }
+            if lower.contains("tidak sesuai") || lower.contains("credential") || lower.contains("salah") || (lower.contains("email") && lower.contains("kata sandi")) {
+                return "Email atau kata sandi tidak sesuai dengan akun terdaftar di server. Silakan periksa kembali."
+            }
             if lower.contains("email") {
                 return "Format alamat email belum valid. Pastikan penulisan email sudah benar (contoh: nama@email.com)."
             }
@@ -117,6 +138,24 @@ enum EloraNetworkError: LocalizedError {
         default:
             return "Terjadi kendala sementara saat menyimpan atau memuat data. Silakan coba lagi."
         }
+    }
+}
+
+// MARK: - Diagnostic Logger (Phase 5 & 6: Never logs passwords, tokens, or sensitive user info)
+
+enum EloraAuthDiagnostics {
+    private static let timeFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    
+    static func log(_ step: String, detail: String = "", durationMs: Double? = nil, startTime: Date? = nil) {
+        let timestamp = timeFormatter.string(from: Date())
+        let resolvedDurationMs = durationMs ?? startTime.map { Date().timeIntervalSince($0) * 1000.0 }
+        let durationInfo = resolvedDurationMs.map { String(format: " [%.1f ms]", $0) } ?? ""
+        let detailInfo = detail.isEmpty ? "" : " — \(detail)"
+        print("[ELORA-AUTH \(timestamp)] \(step)\(durationInfo)\(detailInfo)")
     }
 }
 
@@ -518,7 +557,7 @@ struct BackendNutritionLogDataDTO: Codable {
 }
 
 struct BackendNutritionLogDTO: Codable {
-    let id: Int?
+    let id: Int
     let care_recipient_id: Int?
     let meal_type: String?
     let description: String
@@ -619,21 +658,41 @@ struct BackendNotificationDTO: Codable {
     let created_at: String?
 }
 
-// MARK: - Live Backend API Client (Direct Connection to http://localhost:8000/api/v1)
+// MARK: - Live Backend API Client (Direct Connection to http://127.0.0.1:8000/api/v1)
 
 final class EloraBackendAPIClient {
     static let shared = EloraBackendAPIClient()
     var config: EloraAPIConfig
     var session: URLSession
     
-    init(config: EloraAPIConfig = EloraAPIConfig(), session: URLSession = .shared) {
+    private static func makeDefaultSession() -> URLSession {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 10.0
+        configuration.timeoutIntervalForResource = 20.0
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }
+    
+    init(config: EloraAPIConfig = EloraAPIConfig(), session: URLSession? = nil) {
         self.config = config
-        self.session = session
+        self.session = session ?? Self.makeDefaultSession()
     }
     
     private static let isoFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+    
+    private static let fractionalIsoFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    
+    private static let simpleDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
         return formatter
     }()
     
@@ -646,35 +705,41 @@ final class EloraBackendAPIClient {
         if let date = isoFormatter.date(from: string) {
             return date
         }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: string) {
+        if let date = fractionalIsoFormatter.date(from: string) {
             return date
         }
-        let simple = DateFormatter()
-        simple.dateFormat = "yyyy-MM-dd"
-        return simple.date(from: string)
+        return simpleDateFormatter.date(from: string)
+    }
+    
+    /// Normalize `http://localhost:8000` -> `http://127.0.0.1:8000` to avoid IPv6 (`::1`) happy-eyeballs delay against Docker port forwarding on macOS
+    private var normalizedBaseURLString: String {
+        config.normalizedBaseURLString
     }
     
     func performRequest<T: Decodable>(
         endpoint: String,
         method: String = "GET",
         idempotencyKey: String? = nil,
-        body: Data? = nil
+        body: Data? = nil,
+        timeoutInterval: TimeInterval? = nil
     ) async throws -> T {
+        try Task.checkCancellation()
         if config.simulateNetworkFailure {
             throw EloraNetworkError.simulatedOffline
         }
         
-        let trimmedBase = config.baseURLString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let trimmedBase = normalizedBaseURLString
         let trimmedEndpoint = endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(trimmedBase)/\(trimmedEndpoint)") else {
             throw EloraNetworkError.invalidURL
         }
         
+        let isAuthEndpoint = trimmedEndpoint.hasPrefix("auth/")
+        let effectiveTimeout = timeoutInterval ?? (isAuthEndpoint ? 10.0 : 6.0)
+        
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 15.0
+        request.timeoutInterval = effectiveTimeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !config.bearerToken.isEmpty {
@@ -685,41 +750,72 @@ final class EloraBackendAPIClient {
         }
         request.httpBody = body
         
+        let requestStart = Date()
+        if isAuthEndpoint {
+            EloraAuthDiagnostics.log("2. Request prepared", detail: "\(method) \(url.path) (timeout: \(Int(effectiveTimeout))s)")
+            EloraAuthDiagnostics.log("3. Request sent", detail: "\(method) \(url.absoluteString)")
+        }
+        
         let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        
+        let networkDurationMs = Date().timeIntervalSince(requestStart) * 1000.0
+        if isAuthEndpoint {
+            EloraAuthDiagnostics.log("4. Response received", detail: "\(data.count) bytes", durationMs: networkDurationMs)
+        }
+        
         guard let httpResponse = response as? HTTPURLResponse else {
             throw EloraNetworkError.serverError(statusCode: 500, message: "Invalid HTTP response")
         }
+        if isAuthEndpoint {
+            EloraAuthDiagnostics.log("5. HTTP status code received", detail: "HTTP \(httpResponse.statusCode)")
+        }
+        
         guard (200...299).contains(httpResponse.statusCode) else {
             let errorText = Self.extractServerErrorMessage(from: data, statusCode: httpResponse.statusCode)
             throw EloraNetworkError.serverError(statusCode: httpResponse.statusCode, message: errorText)
         }
         
-        let decoder = JSONDecoder()
-        if let wrapped = try? decoder.decode(BackendDataEnvelope<T>.self, from: data) {
-            return wrapped.data
+        let decodeStart = Date()
+        let decoded: T = try await Task.detached(priority: .userInitiated) {
+            let decoder = JSONDecoder()
+            if let wrapped = try? decoder.decode(BackendDataEnvelope<T>.self, from: data) {
+                return wrapped.data
+            }
+            return try decoder.decode(T.self, from: data)
+        }.value
+        
+        if isAuthEndpoint {
+            let decodeDurationMs = Date().timeIntervalSince(decodeStart) * 1000.0
+            EloraAuthDiagnostics.log("6. Response decoding completed", detail: "\(T.self)", durationMs: decodeDurationMs)
         }
-        return try decoder.decode(T.self, from: data)
+        return decoded
     }
     
     func performRawRequest(
         endpoint: String,
         method: String = "POST",
         idempotencyKey: String? = nil,
-        body: Data? = nil
+        body: Data? = nil,
+        timeoutInterval: TimeInterval? = nil
     ) async throws -> (Int, Data) {
+        try Task.checkCancellation()
         if config.simulateNetworkFailure {
             throw EloraNetworkError.simulatedOffline
         }
         
-        let trimmedBase = config.baseURLString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let trimmedBase = normalizedBaseURLString
         let trimmedEndpoint = endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(trimmedBase)/\(trimmedEndpoint)") else {
             throw EloraNetworkError.invalidURL
         }
         
+        let isAuthEndpoint = trimmedEndpoint.hasPrefix("auth/")
+        let effectiveTimeout = timeoutInterval ?? (isAuthEndpoint ? 10.0 : 6.0)
+        
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 15.0
+        request.timeoutInterval = effectiveTimeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !config.bearerToken.isEmpty {
@@ -731,6 +827,8 @@ final class EloraBackendAPIClient {
         request.httpBody = body
         
         let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        
         guard let httpResponse = response as? HTTPURLResponse else {
             throw EloraNetworkError.serverError(statusCode: 500, message: "Invalid HTTP response")
         }
@@ -742,9 +840,20 @@ final class EloraBackendAPIClient {
     }
     
     private static func extractServerErrorMessage(from data: Data, statusCode: Int) -> String {
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let message = json["message"] as? String {
-            return message
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let errors = json["errors"] as? [String: Any] {
+                for (_, value) in errors {
+                    if let messages = value as? [String], let first = messages.first, !first.isEmpty {
+                        return first
+                    }
+                    if let single = value as? String, !single.isEmpty {
+                        return single
+                    }
+                }
+            }
+            if let message = json["message"] as? String, !message.isEmpty {
+                return message
+            }
         }
         return String(data: data, encoding: .utf8) ?? "HTTP \(statusCode)"
     }
@@ -755,7 +864,7 @@ final class EloraBackendAPIClient {
     func login(email: String, password: String) async throws -> BackendLoginResponseDTO {
         let payload = BackendLoginRequestDTO(email: email, password: password, device_name: "ELORA iOS & watchOS")
         let data = try JSONEncoder().encode(payload)
-        return try await performRequest(endpoint: "/auth/login", method: "POST", body: data)
+        return try await performRequest(endpoint: "/auth/login", method: "POST", body: data, timeoutInterval: 10.0)
     }
     
     /// POST /auth/register
@@ -772,7 +881,7 @@ final class EloraBackendAPIClient {
             relationship: relationship
         )
         let data = try JSONEncoder().encode(payload)
-        return try await performRequest(endpoint: "/auth/register", method: "POST", body: data)
+        return try await performRequest(endpoint: "/auth/register", method: "POST", body: data, timeoutInterval: 10.0)
     }
     
     /// POST /auth/logout

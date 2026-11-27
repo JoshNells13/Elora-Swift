@@ -1,5 +1,6 @@
 import SwiftUI
 
+#if !os(watchOS)
 struct AccountAndBackendSettingsView: View {
     @Bindable var appState: EloraAppState
     @State private var invitationCodeInput = ""
@@ -59,18 +60,49 @@ struct AccountAndBackendSettingsView: View {
         case invitationCode
     }
     
+    private var resolvedElderlyProfile: ElderlyProfile {
+        if let elderly = appState.currentElderly {
+            return elderly
+        }
+        if let first = appState.elderlyProfiles.first {
+            return first
+        }
+        let fallbackName = appState.medicalID.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Opa Sudirman"
+            : appState.medicalID.fullName
+        return ElderlyProfile(
+            id: UUID(),
+            serverCareRecipientId: appState.apiConfig.careRecipientId,
+            fullName: fallbackName,
+            nickname: "",
+            dateOfBirth: appState.medicalID.dateOfBirth,
+            gender: "Laki-laki",
+            phone: "+62 812-8899-7766",
+            timezone: "Asia/Jakarta",
+            status: "active",
+            relationship: appState.activeCaregiverSlot == 2 ? appState.user2Relationship : appState.user1Relationship,
+            avatarSymbol: "person.crop.circle.fill",
+            consentGrantedAt: Date(),
+            consentSummary: [
+                "Tombol SOS & Butuh Bantuan dari Apple Watch",
+                "Deteksi Jantung, SpO2 & Jatuh Otomatis",
+                "Lokasi GPS & Area Aman (Safe Zone)",
+                "Kartu Medis Darurat Digital"
+            ],
+            pairingMode: .familySetupUnvalidated
+        )
+    }
+    
     var body: some View {
         NavigationStack {
             ZStack {
                 EloraTheme.background.ignoresSafeArea()
                 
                 ScrollView {
-                    VStack(spacing: 22) {
+                    VStack(spacing: 20) {
                         caregiverProfileCard
                         
-                        if let elderly = appState.currentElderly {
-                            elderlyConsentCard(elderly)
-                        }
+                        elderlyConsentCard(resolvedElderlyProfile)
                         
                         elderlyAllergiesAndConditionsCRUDCard
                         
@@ -92,8 +124,11 @@ struct AccountAndBackendSettingsView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
+            .onAppear {
+                appState.ensureValidUserAndElderlyProfileLoaded()
+            }
             .eloraKeyboardDismissToolbar()
-            .navigationTitle("Profil & Privasi")
+            .navigationTitle("Profil")
             .navigationBarTitleDisplayMode(.inline)
             .eloraPageHeaderLogo(subtitle: "Profil")
             .sheet(isPresented: $showingPairedWatchSheet) {
@@ -131,9 +166,9 @@ struct AccountAndBackendSettingsView: View {
                     }
                 }
             } message: {
-                Text("Apple Watch lansia akan terputus dari HP dan menampilkan kode acak baru di layar jam hingga disambungkan kembali.")
+                Text("Apple Watch lansia akan terputus dan menampilkan kode baru hingga disambungkan kembali.")
             }
-            .alert("Penjelasan Izin Akses", isPresented: Binding(
+            .alert("Izin Akses", isPresented: Binding(
                 get: { showingPermissionExplainer != nil },
                 set: { if !$0 { showingPermissionExplainer = nil } }
             )) {
@@ -153,39 +188,198 @@ struct AccountAndBackendSettingsView: View {
     }
     
     private var caregiverProfileCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let u1Name = appState.user1Name.isEmpty ? "Budi Santoso" : appState.user1Name
+        let u2Name = appState.user2Name.isEmpty ? "Siti Rahma" : appState.user2Name
+        let resolvedName = appState.currentUser.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (appState.activeCaregiverSlot == 2 ? u2Name : u1Name)
+            : appState.currentUser.fullName
+        let resolvedEmail = appState.currentUser.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (appState.activeCaregiverSlot == 2 ? appState.user2Email : appState.user1Email)
+            : appState.currentUser.email
+        let resolvedPhone = appState.currentUser.phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (appState.activeCaregiverSlot == 2 ? appState.user2Phone : appState.user1Phone)
+            : appState.currentUser.phone
+        
+        return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 14) {
                 Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: 46))
+                    .font(.system(size: 52))
                     .foregroundStyle(EloraTheme.primary)
                 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(appState.currentUser.fullName)
-                        .font(.title3.bold())
-                    Text(appState.currentUser.email)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Text(resolvedName)
+                            .font(.title3.bold())
+                        Text(appState.activeCaregiverSlot == 2 ? "Pendamping Keluarga" : "Pendamping Utama")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(EloraTheme.primary.opacity(0.14))
+                            .foregroundStyle(EloraTheme.primary)
+                            .clipShape(Capsule())
+                    }
+                    Text(resolvedEmail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("\(appState.currentUser.role.rawValue) • Urutan Eskalasi #\(appState.currentUser.escalationOrder)")
-                        .font(.caption.bold())
-                        .foregroundStyle(EloraTheme.primary)
+                    if !resolvedPhone.isEmpty {
+                        Text("\(resolvedPhone) • Eskalasi #\(appState.currentUser.escalationOrder)")
+                            .font(.caption.bold())
+                            .foregroundStyle(EloraTheme.primary)
+                    } else {
+                        Text("Urutan Eskalasi #\(appState.currentUser.escalationOrder)")
+                            .font(.caption.bold())
+                            .foregroundStyle(EloraTheme.primary)
+                    }
                 }
                 Spacer()
             }
             
             Divider()
             
-            Toggle("Terhubung dengan Profil Lansia", isOn: $appState.currentUser.hasActiveRelation)
-                .font(.subheadline.weight(.medium))
-                .tint(EloraTheme.primary)
-                .onChange(of: appState.currentUser.hasActiveRelation) { _, _ in
-                    Task { await appState.refreshAllData() }
+            // Info Keluarga • Kode Undangan
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Info Keluarga • Kode Undangan", systemImage: "ticket.fill")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(EloraTheme.primary)
+                    Spacer()
+                    Text("Acak")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(EloraTheme.primarySoft)
+                        .foregroundStyle(EloraTheme.primary)
+                        .clipShape(Capsule())
                 }
+                
+                Text("Bagikan kode ini ke anggota keluarga yang memilih 'Sudah Punya Lansia' saat mendaftar.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                
+                HStack(spacing: 10) {
+                    Text(appState.familyInvitationCode)
+                        .font(.system(.headline, design: .monospaced).weight(.heavy))
+                        .foregroundStyle(EloraTheme.primary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(EloraTheme.cardBorder, lineWidth: 1)
+                        )
+                    
+                    Button {
+                        #if canImport(UIKit) && !os(watchOS)
+                        UIPasteboard.general.string = appState.familyInvitationCode
+                        #endif
+                        appState.showFeedback(
+                            type: .success,
+                            title: "Kode Disalin",
+                            message: "Kode \(appState.familyInvitationCode) siap dibagikan."
+                        )
+                    } label: {
+                        Label("Salin", systemImage: "doc.on.doc.fill")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 11)
+                            .background(EloraTheme.primary)
+                            .foregroundStyle(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    
+                    Button {
+                        appState.regenerateFamilyInvitationCode(showToast: true)
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.caption.bold())
+                            .padding(11)
+                            .background(Color.white)
+                            .foregroundStyle(EloraTheme.primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(EloraTheme.primary.opacity(0.35), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            .background(EloraTheme.primarySoft.opacity(0.55))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             
-            if !appState.currentUser.hasActiveRelation {
+            // Keluarga Terhubung & Tersambung Watch
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Keluarga Terhubung", systemImage: "person.2.wave.2.fill")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(EloraTheme.primary)
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Image(systemName: "applewatch.radiowaves.left.and.right")
+                        Text(appState.isWatchPaired ? "Watch Aktif" : "Siap")
+                    }
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(appState.isWatchPaired ? Color.green.opacity(0.14) : Color.orange.opacity(0.14))
+                    .foregroundStyle(appState.isWatchPaired ? .green : .orange)
+                    .clipShape(Capsule())
+                }
+                
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Urutan #1 • Utama")
+                            .font(.caption2.bold())
+                            .foregroundStyle(EloraTheme.primary)
+                        Text(u1Name)
+                            .font(.subheadline.bold())
+                            .lineLimit(1)
+                        Text("Tersambung Watch")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(EloraTheme.cardBorder, lineWidth: 1)
+                    )
+                    
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Urutan #2 • Siaga")
+                            .font(.caption2.bold())
+                            .foregroundStyle(EloraTheme.primary)
+                        Text(u2Name)
+                            .font(.subheadline.bold())
+                            .lineLimit(1)
+                        Text("Tersambung Watch")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(EloraTheme.cardBorder, lineWidth: 1)
+                    )
+                }
+            }
+            .padding(14)
+            .background(EloraTheme.primarySoft.opacity(0.38))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            
+            // Input Kode Undangan Keluarga
+            DisclosureGroup("Punya Kode Undangan Keluarga?") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Masukkan Kode Undangan Keluarga")
-                        .font(.caption.bold())
-                    TextField("Contoh: ELR-2026-KLRG", text: $invitationCodeInput)
+                    TextField("Masukkan kode undangan dari info keluarga", text: $invitationCodeInput)
                         .focused($focusedMainField, equals: .invitationCode)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
@@ -193,14 +387,9 @@ struct AccountAndBackendSettingsView: View {
                         .onSubmit {
                             submitInvitationCode()
                         }
-                        .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
                         .padding(12)
                         .background(EloraTheme.primarySoft.opacity(0.6))
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            focusedMainField = .invitationCode
-                        }
                     
                     if let feedback = invitationCodeFeedback {
                         EloraInlineFormMessageView(message: feedback.message, isError: feedback.isError)
@@ -214,15 +403,20 @@ struct AccountAndBackendSettingsView: View {
                                 ProgressView()
                                     .tint(.white)
                             }
-                            Text("Hubungkan Sekarang")
+                            Text("Hubungkan Kode")
+                                .font(.caption.bold())
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(EloraTheme.primary)
                     .disabled(isSubmittingInvitation)
                 }
-                .padding(.top, 4)
+                .padding(.top, 10)
             }
+            .font(.caption.bold())
+            .foregroundStyle(EloraTheme.primary)
         }
         .eloraCard()
     }
@@ -242,7 +436,17 @@ struct AccountAndBackendSettingsView: View {
     }
     
     private func elderlyConsentCard(_ elderly: ElderlyProfile) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let genderText: String = {
+            let g = elderly.gender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if g.isEmpty { return "Belum diisi" }
+            if g == "female" || g == "perempuan" { return "Perempuan" }
+            return "Laki-laki"
+        }()
+        let ageSuffix = elderly.age > 0 ? " (\(elderly.age) thn)" : ""
+        let bloodText = (appState.medicalID.bloodType.isEmpty || appState.medicalID.bloodType == "-") ? "Belum diisi" : appState.medicalID.bloodType
+        let hospText = (appState.medicalID.preferredHospital.isEmpty || appState.medicalID.preferredHospital == "-") ? "Belum diisi" : appState.medicalID.preferredHospital
+        
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Label("Profil & Data Lansia", systemImage: "person.text.rectangle.fill")
                     .font(.headline)
@@ -251,10 +455,10 @@ struct AccountAndBackendSettingsView: View {
                 Button {
                     openEditElderlySheet(elderly)
                 } label: {
-                    Label("Edit Data Lansia", systemImage: "pencil.circle.fill")
+                    Label("Edit", systemImage: "pencil.circle.fill")
                         .font(.caption.bold())
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 7)
                         .background(EloraTheme.primary)
                         .foregroundStyle(.white)
                         .clipShape(Capsule())
@@ -262,78 +466,23 @@ struct AccountAndBackendSettingsView: View {
                 .buttonStyle(.plain)
             }
             
-            let genderText: String = {
-                if elderly.gender.isEmpty { return "Belum diisi" }
-                return elderly.gender == "female" ? "Perempuan" : "Laki-laki"
-            }()
-            let ageSuffix = elderly.age > 0 ? " (\(elderly.age) thn)" : ""
-            
-            LabeledContent("Nama Lengkap", value: "\(elderly.fullName)\(ageSuffix)")
-                .font(.subheadline)
-            LabeledContent("Panggilan", value: elderly.nickname.isEmpty ? "Belum diisi" : elderly.nickname)
-                .font(.subheadline)
-            LabeledContent("Tanggal Lahir", value: appState.keepElderlyProfileFieldsEmptyUntilEdited ? "Belum diisi" : elderly.dateOfBirth.formatted(date: .abbreviated, time: .omitted))
-                .font(.subheadline)
-            LabeledContent("Jenis Kelamin", value: genderText)
-                .font(.subheadline)
-            LabeledContent("Telepon Lansia", value: elderly.phone.isEmpty ? "Belum diisi" : elderly.phone)
-                .font(.subheadline)
-            LabeledContent("Hubungan Keluarga", value: elderly.relationship.isEmpty ? "Belum diisi" : elderly.relationship)
-                .font(.subheadline)
-            LabeledContent("Golongan Darah", value: (appState.medicalID.bloodType.isEmpty || appState.medicalID.bloodType == "-") ? "Belum diisi" : appState.medicalID.bloodType)
-                .font(.subheadline)
-            LabeledContent("RS Rujukan Biasa", value: (appState.medicalID.preferredHospital.isEmpty || appState.medicalID.preferredHospital == "-") ? "Belum diisi" : appState.medicalID.preferredHospital)
-                .font(.subheadline)
-            LabeledContent("Telepon RS / IGD", value: appState.medicalID.preferredHospitalPhone.isEmpty ? "Belum diisi" : appState.medicalID.preferredHospitalPhone)
-                .font(.subheadline)
-            LabeledContent("Dokter Utama", value: appState.medicalID.primaryDoctorName.isEmpty ? "Belum diisi" : appState.medicalID.primaryDoctorName)
-                .font(.subheadline)
-            LabeledContent("BPJS / Asuransi", value: appState.medicalID.insuranceOrBPJSNumber.isEmpty ? "Belum diisi" : appState.medicalID.insuranceOrBPJSNumber)
-                .font(.subheadline)
-            LabeledContent("Zona Waktu", value: elderly.timezone.isEmpty ? "Belum diisi" : elderly.timezone)
-                .font(.subheadline)
-            LabeledContent("Status Persetujuan", value: appState.currentUser.consentStatus.displayLabel)
-                .font(.subheadline)
-            
-            Button {
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    appState.resetElderlyProfileToEmptyExceptName()
-                    appState.showFeedback(
-                        type: .info,
-                        title: "Data Profil Dikosongkan",
-                        message: "Kolom profil selain Nama Lengkap telah dikosongkan dan siap diisi ulang."
-                    )
+            VStack(spacing: 10) {
+                LabeledContent("Nama Lengkap", value: "\(elderly.fullName)\(ageSuffix)")
+                LabeledContent("Panggilan", value: elderly.nickname.isEmpty ? "Belum diisi" : elderly.nickname)
+                LabeledContent("Tanggal Lahir", value: appState.keepElderlyProfileFieldsEmptyUntilEdited ? "Belum diisi" : elderly.dateOfBirth.formatted(date: .abbreviated, time: .omitted))
+                LabeledContent("Jenis Kelamin", value: genderText)
+                LabeledContent("Telepon", value: elderly.phone.isEmpty ? "Belum diisi" : elderly.phone)
+                LabeledContent("Hubungan", value: elderly.relationship.isEmpty ? "Belum diisi" : elderly.relationship)
+                LabeledContent("Golongan Darah", value: bloodText)
+                LabeledContent("RS Rujukan", value: hospText)
+                if !appState.medicalID.primaryDoctorName.isEmpty {
+                    LabeledContent("Dokter Utama", value: appState.medicalID.primaryDoctorName)
                 }
-            } label: {
-                Label("Kosongkan Field Profil Selain Nama Lansia", systemImage: "eraser.line.dashed.fill")
-                    .font(.caption.bold())
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 10)
-                    .background(EloraTheme.primarySoft)
-                    .foregroundStyle(EloraTheme.primary)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            
-            Divider()
-            
-            Text("Cakupan Data yang Diizinkan:")
-                .font(.caption.bold())
-                .foregroundStyle(.secondary)
-            
-            ForEach(elderly.consentSummary, id: \.self) { item in
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(EloraTheme.primary)
-                        .font(.caption)
-                    Text(item)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if !appState.medicalID.insuranceOrBPJSNumber.isEmpty {
+                    LabeledContent("BPJS / Asuransi", value: appState.medicalID.insuranceOrBPJSNumber)
                 }
             }
+            .font(.subheadline)
         }
         .eloraCard()
     }
@@ -360,18 +509,18 @@ struct AccountAndBackendSettingsView: View {
                         .keyboardType(.phonePad)
                 }
                 
-                Section("Relasi Keluarga & RS Rujukan Biasa") {
-                    TextField("Hubungan Keluarga (mis. Ayah / Ibu / Kakek / Nenek)", text: $editRelationship)
+                Section("Relasi Keluarga & RS Rujukan") {
+                    TextField("Hubungan Keluarga (mis. Ayah / Ibu)", text: $editRelationship)
                     Picker("Golongan Darah", selection: $editBloodType) {
                         Text("Belum Diisi").tag("")
                         ForEach(["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"], id: \.self) { bt in
                             Text(bt).tag(bt)
                         }
                     }
-                    TextField("Nama Rumah Sakit Biasa / Rujukan", text: $editPreferredHospital)
+                    TextField("Nama Rumah Sakit Rujukan", text: $editPreferredHospital)
                     TextField("Nomor Telepon RS / IGD", text: $editPreferredHospitalPhone)
                         .keyboardType(.phonePad)
-                    TextField("Alamat / Unit Layanan RS", text: $editPreferredHospitalAddress)
+                    TextField("Alamat RS", text: $editPreferredHospitalAddress)
                     Picker("Zona Waktu", selection: $editTimezone) {
                         Text("Belum Diisi").tag("")
                         Text("WIB (Asia/Jakarta)").tag("Asia/Jakarta")
@@ -380,9 +529,9 @@ struct AccountAndBackendSettingsView: View {
                     }
                 }
                 
-                Section("Dokter, Asuransi & Catatan Medis Darurat") {
+                Section("Dokter, Asuransi & Catatan Darurat") {
                     TextField("Dokter Penanggung Jawab", text: $editPrimaryDoctor)
-                    TextField("Nomor BPJS / Asuransi Kesehatan", text: $editInsuranceNumber)
+                    TextField("Nomor BPJS / Asuransi", text: $editInsuranceNumber)
                     TextField("Catatan Penting Saat Darurat", text: $editCriticalNotes, axis: .vertical)
                         .lineLimit(2...4)
                 }
@@ -402,7 +551,7 @@ struct AccountAndBackendSettingsView: View {
                     Button("Simpan") {
                         let trimmedName = editFullName.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmedName.isEmpty else {
-                            editElderlyFormError = "Nama lengkap lansia wajib diisi agar profil dapat disimpan."
+                            editElderlyFormError = "Nama lengkap lansia wajib diisi."
                             appState.showFeedback(
                                 type: .error,
                                 title: "Data Belum Lengkap",
@@ -412,12 +561,12 @@ struct AccountAndBackendSettingsView: View {
                         }
                         let trimmedPhone = editPhone.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !trimmedPhone.isEmpty && trimmedPhone.filter(\.isNumber).count < 8 {
-                            editElderlyFormError = "Nomor telepon lansia sebaiknya minimal 8 digit angka yang valid."
+                            editElderlyFormError = "Nomor telepon lansia minimal 8 digit angka."
                             return
                         }
                         let trimmedHospPhone = editPreferredHospitalPhone.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !trimmedHospPhone.isEmpty && trimmedHospPhone.filter(\.isNumber).count < 3 {
-                            editElderlyFormError = "Nomor telepon rumah sakit atau IGD tidak valid."
+                            editElderlyFormError = "Nomor telepon rumah sakit tidak valid."
                             return
                         }
                         editElderlyFormError = nil
@@ -450,10 +599,17 @@ struct AccountAndBackendSettingsView: View {
         editFullName = elderly.fullName
         editNickname = elderly.nickname
         editBirthDate = elderly.dateOfBirth
-        editGender = elderly.gender
+        let g = elderly.gender.lowercased()
+        if g == "laki-laki" || g == "male" {
+            editGender = "male"
+        } else if g == "perempuan" || g == "female" {
+            editGender = "female"
+        } else {
+            editGender = ""
+        }
         editPhone = elderly.phone
         editRelationship = elderly.relationship
-        editTimezone = elderly.timezone
+        editTimezone = elderly.timezone.isEmpty ? "Asia/Jakarta" : elderly.timezone
         editBloodType = appState.medicalID.bloodType == "-" ? "" : appState.medicalID.bloodType
         editPreferredHospital = appState.medicalID.preferredHospital == "-" ? "" : appState.medicalID.preferredHospital
         editPreferredHospitalPhone = appState.medicalID.preferredHospitalPhone
@@ -468,16 +624,13 @@ struct AccountAndBackendSettingsView: View {
     
     private var elderlyAllergiesAndConditionsCRUDCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label("Alergi & Riwayat Medis Lansia", systemImage: "allergens.fill")
-                    .font(.headline)
-                    .foregroundStyle(EloraTheme.primary)
-                Spacer()
-            }
+            Label("Alergi & Riwayat Medis", systemImage: "allergens.fill")
+                .font(.headline)
+                .foregroundStyle(EloraTheme.primary)
             
             // Bagian Alergi
             HStack {
-                Text("Daftar Alergi (\(appState.medicalID.allergyItems.count))")
+                Text("Alergi (\(appState.medicalID.allergyItems.count))")
                     .font(.subheadline.bold())
                     .foregroundStyle(.red)
                 Spacer()
@@ -489,10 +642,10 @@ struct AccountAndBackendSettingsView: View {
                     allergySeverity = "Tinggi"
                     showingAllergySheet = true
                 } label: {
-                    Label("Tambah Alergi", systemImage: "plus.circle.fill")
-                        .font(.caption2.bold())
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                    Label("Tambah", systemImage: "plus.circle.fill")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
                         .background(Color.red)
                         .foregroundStyle(.white)
                         .clipShape(Capsule())
@@ -513,7 +666,7 @@ struct AccountAndBackendSettingsView: View {
                             Text("\(item.substance) (\(item.severityNote))")
                                 .font(.caption.bold())
                             if !item.reaction.isEmpty {
-                                Text("Reaksi: \(item.reaction)")
+                                Text(item.reaction)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -528,6 +681,7 @@ struct AccountAndBackendSettingsView: View {
                             showingAllergySheet = true
                         } label: {
                             Image(systemName: "pencil.circle.fill")
+                                .font(.title3)
                                 .foregroundStyle(EloraTheme.primary)
                         }
                         .buttonStyle(.plain)
@@ -536,13 +690,14 @@ struct AccountAndBackendSettingsView: View {
                             appState.deleteMedicalAllergy(id: item.id)
                         } label: {
                             Image(systemName: "trash.circle.fill")
+                                .font(.title3)
                                 .foregroundStyle(.red)
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(10)
+                    .padding(12)
                     .background(Color.red.opacity(0.06))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
             
@@ -550,7 +705,7 @@ struct AccountAndBackendSettingsView: View {
             
             // Bagian Kondisi Medis
             HStack {
-                Text("Riwayat Kondisi Medis (\(appState.medicalID.conditionItems.count))")
+                Text("Riwayat Medis (\(appState.medicalID.conditionItems.count))")
                     .font(.subheadline.bold())
                     .foregroundStyle(EloraTheme.primary)
                 Spacer()
@@ -561,10 +716,10 @@ struct AccountAndBackendSettingsView: View {
                     conditionNotes = ""
                     showingConditionSheet = true
                 } label: {
-                    Label("Tambah Kondisi", systemImage: "plus.circle.fill")
-                        .font(.caption2.bold())
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                    Label("Tambah", systemImage: "plus.circle.fill")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
                         .background(EloraTheme.primary)
                         .foregroundStyle(.white)
                         .clipShape(Capsule())
@@ -573,7 +728,7 @@ struct AccountAndBackendSettingsView: View {
             }
             
             if appState.medicalID.conditionItems.isEmpty {
-                Text("Belum ada riwayat penyakit tercatat.")
+                Text("Belum ada riwayat medis tercatat.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -599,6 +754,7 @@ struct AccountAndBackendSettingsView: View {
                             showingConditionSheet = true
                         } label: {
                             Image(systemName: "pencil.circle.fill")
+                                .font(.title3)
                                 .foregroundStyle(EloraTheme.primary)
                         }
                         .buttonStyle(.plain)
@@ -607,13 +763,14 @@ struct AccountAndBackendSettingsView: View {
                             appState.deleteMedicalCondition(id: item.id)
                         } label: {
                             Image(systemName: "trash.circle.fill")
+                                .font(.title3)
                                 .foregroundStyle(.red)
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(10)
+                    .padding(12)
                     .background(EloraTheme.primarySoft.opacity(0.6))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
         }
@@ -625,14 +782,9 @@ struct AccountAndBackendSettingsView: View {
     private var backupEmergencyContactsCRUDCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label("Kontak Cadangan (Tetangga & RS)", systemImage: "person.2.wave.2.fill")
-                        .font(.headline)
-                        .foregroundStyle(EloraTheme.primary)
-                    Text("Kontak darurat lokal seperti tetangga atau rumah sakit yang otomatis dihubungi pada eskalasi darurat")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                Label("Kontak Cadangan Darurat", systemImage: "person.2.wave.2.fill")
+                    .font(.headline)
+                    .foregroundStyle(EloraTheme.primary)
                 Spacer()
                 Button {
                     backupContactFormError = nil
@@ -647,7 +799,7 @@ struct AccountAndBackendSettingsView: View {
                 } label: {
                     Label("Tambah", systemImage: "plus.circle.fill")
                         .font(.caption.bold())
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 6)
                         .background(EloraTheme.primary)
                         .foregroundStyle(.white)
@@ -657,16 +809,15 @@ struct AccountAndBackendSettingsView: View {
             }
             
             if appState.medicalID.backupContacts.isEmpty {
-                Text("Belum ada kontak cadangan tercatat. Tambahkan kontak tetangga atau rumah sakit rujukan.")
+                Text("Tambahkan kontak tetangga atau RS rujukan untuk eskalasi darurat.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(appState.medicalID.backupContacts) { contact in
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .center, spacing: 10) {
                         Image(systemName: contact.category.icon)
                             .foregroundStyle(contact.category == .hospital ? .red : EloraTheme.primary)
-                            .padding(.top, 2)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text(contact.name)
                                     .font(.caption.bold())
@@ -678,18 +829,9 @@ struct AccountAndBackendSettingsView: View {
                                     .foregroundStyle(contact.category == .hospital ? .red : EloraTheme.primary)
                                     .clipShape(Capsule())
                             }
-                            Text("\(contact.phone) • Urutan Eskalasi #\(contact.escalationOrder)")
+                            Text("\(contact.phone) • Eskalasi #\(contact.escalationOrder)")
                                 .font(.caption2.weight(.medium))
-                            if !contact.relationshipOrNote.isEmpty {
-                                Text(contact.relationshipOrNote)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if !contact.addressOrDetail.isEmpty {
-                                Text(contact.addressOrDetail)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
+                                .foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button {
@@ -704,6 +846,7 @@ struct AccountAndBackendSettingsView: View {
                             showingBackupContactSheet = true
                         } label: {
                             Image(systemName: "pencil.circle.fill")
+                                .font(.title3)
                                 .foregroundStyle(EloraTheme.primary)
                         }
                         .buttonStyle(.plain)
@@ -712,13 +855,14 @@ struct AccountAndBackendSettingsView: View {
                             appState.deleteBackupEmergencyContact(id: contact.id)
                         } label: {
                             Image(systemName: "trash.circle.fill")
+                                .font(.title3)
                                 .foregroundStyle(.red)
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(10)
+                    .padding(12)
                     .background(EloraTheme.primarySoft.opacity(0.5))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
         }
@@ -760,11 +904,6 @@ struct AccountAndBackendSettingsView: View {
                         let trimmed = allergySubstance.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else {
                             allergyFormError = "Nama zat, obat, atau makanan pemicu alergi wajib diisi."
-                            appState.showFeedback(
-                                type: .error,
-                                title: "Data Belum Lengkap",
-                                message: "Mohon isi nama pemicu alergi sebelum menyimpan."
-                            )
                             return
                         }
                         allergyFormError = nil
@@ -811,12 +950,7 @@ struct AccountAndBackendSettingsView: View {
                     Button("Simpan") {
                         let trimmed = conditionName.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else {
-                            conditionFormError = "Nama kondisi medis atau riwayat penyakit wajib diisi."
-                            appState.showFeedback(
-                                type: .error,
-                                title: "Data Belum Lengkap",
-                                message: "Mohon isi nama kondisi medis sebelum menyimpan."
-                            )
+                            conditionFormError = "Nama kondisi medis wajib diisi."
                             return
                         }
                         conditionFormError = nil
@@ -866,12 +1000,12 @@ struct AccountAndBackendSettingsView: View {
                         .keyboardType(.phonePad)
                     TextField(
                         backupContactCategory == .hospital
-                        ? "Keterangan Layanan (mis. IGD 24 Jam & Ambulans)"
-                        : "Hubungan (mis. Tetangga Sebelah / Ketua RT)",
+                        ? "Keterangan Layanan (mis. IGD 24 Jam)"
+                        : "Hubungan (mis. Tetangga Sebelah)",
                         text: $backupContactRelationNote
                     )
-                    TextField("Alamat / Nomor Rumah / Lokasi", text: $backupContactAddress)
-                    Stepper("Urutan Eskalasi Darurat: Tier \(backupContactEscalationOrder)", value: $backupContactEscalationOrder, in: 2...5)
+                    TextField("Alamat / Lokasi", text: $backupContactAddress)
+                    Stepper("Urutan Eskalasi: Tier \(backupContactEscalationOrder)", value: $backupContactEscalationOrder, in: 2...5)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -890,21 +1024,11 @@ struct AccountAndBackendSettingsView: View {
                         let trimmedName = backupContactName.trimmingCharacters(in: .whitespacesAndNewlines)
                         let trimmedPhone = backupContactPhone.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmedName.isEmpty else {
-                            backupContactFormError = "Nama kontak cadangan atau rumah sakit wajib diisi."
-                            appState.showFeedback(
-                                type: .error,
-                                title: "Data Belum Lengkap",
-                                message: "Mohon isi nama kontak cadangan terlebih dahulu."
-                            )
+                            backupContactFormError = "Nama kontak wajib diisi."
                             return
                         }
                         guard trimmedPhone.filter(\.isNumber).count >= 3 else {
-                            backupContactFormError = "Nomor telepon darurat wajib diisi agar dapat dihubungi saat keadaan darurat."
-                            appState.showFeedback(
-                                type: .error,
-                                title: "Nomor Telepon Diperlukan",
-                                message: "Mohon masukkan nomor telepon yang valid untuk kontak ini."
-                            )
+                            backupContactFormError = "Nomor telepon wajib diisi."
                             return
                         }
                         backupContactFormError = nil
@@ -936,12 +1060,12 @@ struct AccountAndBackendSettingsView: View {
         }
     }
     
-    // MARK: - Sinkronisasi & Izin Sistem (Koneksi Apple Watch diekstrak agar timer 1 detik tidak mengganggu fokus mengetik)
+    // MARK: - Sinkronisasi & Izin Sistem
     
     private var serverSyncCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("Status Sinkronisasi Akun ELORA", systemImage: "icloud.and.arrow.up.fill")
+                Label("Akun & Sinkronisasi", systemImage: "icloud.and.arrow.up.fill")
                     .font(.headline)
                     .foregroundStyle(EloraTheme.primary)
                 Spacer()
@@ -955,50 +1079,48 @@ struct AccountAndBackendSettingsView: View {
                 }
             }
             
-            Text("Seluruh data kesehatan, lokasi, perjalanan, jadwal obat, dan profil medis lansia disinkronkan secara otomatis dan aman dengan layanan ELORA.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            
-            Button {
-                Task {
-                    await appState.triggerSkeletonRefresh(showUserFeedback: true)
+            HStack(spacing: 12) {
+                Button {
+                    Task {
+                        await appState.triggerSkeletonRefresh(showUserFeedback: true)
+                    }
+                } label: {
+                    Label("Sinkronkan Data", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.caption.bold())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(EloraTheme.primarySoft)
+                        .foregroundStyle(EloraTheme.primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-            } label: {
-                Label("Perbarui & Sinkronkan Data Sekarang", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.caption.bold())
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(EloraTheme.primarySoft)
-                    .foregroundStyle(EloraTheme.primary)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .buttonStyle(.plain)
+                
+                Button {
+                    appState.performLogout()
+                } label: {
+                    Label("Keluar Akun", systemImage: "rectangle.portrait.and.arrow.right")
+                        .font(.caption.bold())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Color.red.opacity(0.1))
+                        .foregroundStyle(.red)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            
-            Button {
-                appState.performLogout()
-            } label: {
-                Label("Keluar Akun", systemImage: "rectangle.portrait.and.arrow.right")
-                    .font(.caption.bold())
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(Color.red.opacity(0.1))
-                    .foregroundStyle(.red)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
         }
         .eloraCard()
     }
     
     private var systemPermissionsCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Pengaturan Privasi & Izin Akses", systemImage: "lock.shield.fill")
+            Label("Privasi & Izin Akses", systemImage: "lock.shield.fill")
                 .font(.headline)
                 .foregroundStyle(EloraTheme.primary)
             
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Akses Lokasi Lansia")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Akses Lokasi GPS")
                         .font(.subheadline.weight(.medium))
                     Text(appState.currentUser.locationAuthorized ? "Diizinkan" : "Nonaktif")
                         .font(.caption)
@@ -1007,7 +1129,7 @@ struct AccountAndBackendSettingsView: View {
                 Spacer()
                 Button(appState.currentUser.locationAuthorized ? "Nonaktifkan" : "Aktifkan") {
                     if !appState.currentUser.locationAuthorized {
-                        showingPermissionExplainer = "ELORA membutuhkan akses lokasi untuk menampilkan posisi terakhir lansia dan memberi tahu keluarga saat keluar dari Area Aman."
+                        showingPermissionExplainer = "ELORA memerlukan izin lokasi untuk menampilkan posisi lansia dan Area Aman."
                     } else {
                         appState.currentUser.locationAuthorized = false
                         Task { await appState.refreshAllData() }
@@ -1021,8 +1143,8 @@ struct AccountAndBackendSettingsView: View {
             Divider()
             
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Akses Data Kesehatan & Deteksi Jatuh")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Sensor Kesehatan & Jatuh")
                         .font(.subheadline.weight(.medium))
                     Text(appState.currentUser.healthKitAuthorized ? "Diizinkan" : "Nonaktif")
                         .font(.caption)
@@ -1031,7 +1153,7 @@ struct AccountAndBackendSettingsView: View {
                 Spacer()
                 Button(appState.currentUser.healthKitAuthorized ? "Nonaktifkan" : "Aktifkan") {
                     if !appState.currentUser.healthKitAuthorized {
-                        showingPermissionExplainer = "ELORA membutuhkan izin akses kesehatan untuk menampilkan detak jantung, saturasi oksigen, dan deteksi jatuh lansia dari Apple Watch."
+                        showingPermissionExplainer = "ELORA memerlukan izin kesehatan untuk memantau detak jantung, SpO2, dan deteksi jatuh."
                     } else {
                         appState.currentUser.healthKitAuthorized = false
                         Task { await appState.refreshAllData() }
@@ -1044,13 +1166,14 @@ struct AccountAndBackendSettingsView: View {
             
             Divider()
             
-            Toggle("Notifikasi Darurat, Deteksi Kesehatan & Jatuh", isOn: $appState.currentUser.notificationAuthorized)
+            Toggle("Notifikasi Darurat & Pengingat", isOn: $appState.currentUser.notificationAuthorized)
                 .font(.subheadline.weight(.medium))
                 .tint(EloraTheme.primary)
         }
         .eloraCard()
     }
 }
+
 private struct PairedAppleWatchSettingsCard: View {
     @Bindable var appState: EloraAppState
     @Binding var watchPairingCodeInput: String
@@ -1061,7 +1184,7 @@ private struct PairedAppleWatchSettingsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("Koneksi Apple Watch Lansia", systemImage: "applewatch.watchface")
+                Label("Apple Watch Lansia", systemImage: "applewatch.watchface")
                     .font(.headline)
                     .foregroundStyle(EloraTheme.primary)
                 Spacer()
@@ -1069,7 +1192,7 @@ private struct PairedAppleWatchSettingsCard: View {
                     Circle()
                         .fill(appState.isWatchPaired ? Color.green : Color.red)
                         .frame(width: 8, height: 8)
-                    Text(appState.isWatchPaired ? "Tersambung" : "Belum Tersambung")
+                    Text(appState.isWatchPaired ? "Tersambung" : "Terputus")
                         .font(.caption.bold())
                         .foregroundStyle(appState.isWatchPaired ? .green : .red)
                 }
@@ -1082,65 +1205,51 @@ private struct PairedAppleWatchSettingsCard: View {
             if appState.isWatchPaired {
                 VStack(alignment: .leading, spacing: 8) {
                     LabeledContent("Perangkat", value: appState.deviceStatus.deviceName)
-                        .font(.subheadline)
-                    LabeledContent("Sistem Watch", value: appState.deviceStatus.watchOSVersion)
-                        .font(.subheadline)
+                    LabeledContent("Sistem", value: appState.deviceStatus.watchOSVersion)
                     if let batt = appState.deviceStatus.batteryLevel {
-                        LabeledContent("Baterai Jam", value: "\(batt)%")
-                            .font(.subheadline)
-                    }
-                    if let lastSync = appState.deviceStatus.lastSyncTime {
-                        LabeledContent("Sinkronisasi", value: lastSync.formatted(date: .omitted, time: .shortened))
-                            .font(.subheadline)
+                        LabeledContent("Baterai", value: "\(batt)%")
                     }
                 }
+                .font(.subheadline)
                 .padding(12)
                 .background(EloraTheme.primarySoft.opacity(0.6))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 
                 EloraInlineFormMessageView(message: appState.watchPairingSuccessMessage, isError: false)
                 
-                Button {
-                    showingPairedWatchSheet = true
-                } label: {
-                    Label("Lihat Tampilan Apple Watch Lansia (SOS, Kesehatan & Jatuh)", systemImage: "applewatch.side.right")
-                        .font(.caption.bold())
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 10)
-                        .background(EloraTheme.primarySoft)
-                        .foregroundStyle(EloraTheme.primary)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                HStack(spacing: 10) {
+                    Button {
+                        showingPairedWatchSheet = true
+                    } label: {
+                        Label("Layar Watch", systemImage: "applewatch.side.right")
+                            .font(.caption.bold())
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(EloraTheme.primarySoft)
+                            .foregroundStyle(EloraTheme.primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    
+                    Button(role: .destructive) {
+                        showingDisconnectWatchConfirm = true
+                    } label: {
+                        Label("Putuskan", systemImage: "applewatch.slash")
+                            .font(.caption.bold())
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Color.red.opacity(0.12))
+                            .foregroundStyle(.red)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                
-                Button(role: .destructive) {
-                    showingDisconnectWatchConfirm = true
-                } label: {
-                    Label("Putuskan Koneksi Apple Watch", systemImage: "applewatch.slash")
-                        .font(.caption.bold())
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .background(Color.red.opacity(0.12))
-                        .foregroundStyle(.red)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
             } else {
-                Text("Apple Watch lansia saat ini belum tersambung dan sedang memunculkan 6 digit kode acak yang berubah otomatis setiap 30 detik. Masukkan kode tersebut di bawah ini untuk menyambungkan:")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                
                 WatchPairingLivePreviewBox(appState: appState) { code in
                     watchPairingCodeInput = code
                 }
                 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Masukkan 6 Digit Kode dari Apple Watch di HP:")
-                        .font(.caption.bold())
-                    
                     HStack(spacing: 10) {
                         TextField("Masukkan 6 digit kode jam", text: $watchPairingCodeInput)
                             .font(.system(.body, design: .monospaced).bold())
@@ -1152,18 +1261,13 @@ private struct PairedAppleWatchSettingsCard: View {
                             .onSubmit {
                                 submitWatchPairingCode()
                             }
-                            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
-                            .padding(11)
+                            .padding(12)
                             .background(Color.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .stroke(EloraTheme.cardBorder, lineWidth: 1.2)
                             )
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                isWatchCodeFocused = true
-                            }
                         
                         Button {
                             submitWatchPairingCode()
@@ -1171,10 +1275,10 @@ private struct PairedAppleWatchSettingsCard: View {
                             Label("Sambungkan", systemImage: "link.badge.plus")
                                 .font(.caption.bold())
                                 .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
+                                .padding(.vertical, 13)
                                 .background(EloraTheme.primary)
                                 .foregroundStyle(.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1186,10 +1290,10 @@ private struct PairedAppleWatchSettingsCard: View {
                 Button {
                     showingPairedWatchSheet = true
                 } label: {
-                    Label("Lihat Layar Apple Watch Lansia", systemImage: "applewatch.side.right")
+                    Label("Lihat Layar Apple Watch", systemImage: "applewatch.side.right")
                         .font(.caption.bold())
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 11)
                         .background(EloraTheme.primarySoft)
                         .foregroundStyle(EloraTheme.primary)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1215,9 +1319,9 @@ private struct WatchPairingLivePreviewBox: View {
     let onFillCode: (String) -> Void
     
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             HStack {
-                Label("Layar Apple Watch Saat Ini", systemImage: "applewatch.radiowaves.left.and.right")
+                Label("Kode Pairing Jam", systemImage: "applewatch.radiowaves.left.and.right")
                     .font(.caption.bold())
                     .foregroundStyle(EloraTheme.primary)
                 Spacer()
@@ -1226,7 +1330,7 @@ private struct WatchPairingLivePreviewBox: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.clockwise")
-                        Text("Ubahkan Kode (\(appState.watchPairingCodeCountdown)d)")
+                        Text("\(appState.watchPairingCodeCountdown)d")
                     }
                     .font(.caption2.bold())
                     .foregroundStyle(EloraTheme.primary)
@@ -1240,7 +1344,7 @@ private struct WatchPairingLivePreviewBox: View {
                         .font(.system(size: 20, weight: .black, design: .monospaced))
                         .foregroundStyle(EloraTheme.primary)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 9)
                         .background(Color.white)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
@@ -1251,20 +1355,20 @@ private struct WatchPairingLivePreviewBox: View {
             }
             
             HStack {
-                Text("Kode di jam berubah otomatis dalam \(appState.watchPairingCodeCountdown) detik")
+                Text("Kode berubah tiap 30 detik")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Isi Kode Ini") {
+                Button("Gunakan Kode Ini") {
                     onFillCode(appState.currentWatchPairingCode)
                 }
                 .font(.caption2.bold())
                 .foregroundStyle(EloraTheme.primary)
             }
         }
-        .padding(12)
+        .padding(14)
         .background(EloraTheme.primarySoft.opacity(0.75))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
-
+#endif

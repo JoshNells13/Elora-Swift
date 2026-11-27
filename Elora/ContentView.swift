@@ -64,13 +64,11 @@ struct ContentView: View {
                                 Label("Profil", systemImage: "person.crop.circle.fill")
                             }
                             .tag(4)
-                        
-                        EloraDevelopmentSimulationView(appState: appState)
-                            .tabItem {
-                                Label("Simulasi", systemImage: "wrench.and.screwdriver.fill")
-                            }
-                            .tag(5)
                     }
+                }
+                .onAppear {
+                    selectedTab = 0
+                    appState.ensureValidUserAndElderlyProfileLoaded()
                 }
             }
         }
@@ -83,12 +81,13 @@ struct ContentView: View {
 #if !os(watchOS)
 struct EloraDevelopmentSimulationView: View {
     @Bindable var appState: EloraAppState
+    @Environment(\.dismiss) private var dismiss
     @State private var customHeartRate: Double = 76
     @State private var customOxygen: Double = 98
     @State private var customSystolic: Double = 122
     @State private var customDiastolic: Double = 78
     @State private var customStress: Double = 24
-    @State private var lastActionFeedback: String = "Siap melakukan simulasi & pengujian seluruh fitur aplikasi Elora."
+    @State private var lastActionFeedback: String = "Pilih skenario di bawah untuk menguji fitur aplikasi."
     
     var body: some View {
         NavigationStack {
@@ -115,9 +114,16 @@ struct EloraDevelopmentSimulationView: View {
                     .padding(.vertical, 16)
                 }
             }
-            .navigationTitle("Pusat Simulasi & Pengujian")
+            .navigationTitle("Pusat Simulasi")
             .navigationBarTitleDisplayMode(.inline)
-            .eloraPageHeaderLogo(subtitle: "Simulasi")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Selesai") {
+                        dismiss()
+                    }
+                    .bold()
+                }
+            }
             .onAppear {
                 customHeartRate = Double(appState.liveSimulatedHeartRate)
                 customOxygen = Double(appState.liveSimulatedSpO2)
@@ -130,11 +136,10 @@ struct EloraDevelopmentSimulationView: View {
     
     private var feedbackHeaderBanner: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Label("Pusat Simulasi & Pengujian Fitur", systemImage: "testtube.2")
+            HStack(alignment: .center, spacing: 10) {
+                Label("Simulasi & Pengujian", systemImage: "testtube.2")
                     .font(.headline.bold())
                     .foregroundStyle(EloraTheme.primary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Text("Notifikasi 1x")
                     .font(.caption2.bold())
@@ -148,8 +153,6 @@ struct EloraDevelopmentSimulationView: View {
             Text(lastActionFeedback)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.primary)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(EloraTheme.primarySoft)
@@ -160,11 +163,10 @@ struct EloraDevelopmentSimulationView: View {
     
     private var sosIncomingCallAndControlCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 8) {
-                Label("SOS Darurat (1x Notifikasi + Dering Telepon)", systemImage: "phone.badge.waveform.fill")
+            HStack(alignment: .center, spacing: 8) {
+                Label("SOS & Panggilan Darurat", systemImage: "phone.badge.waveform.fill")
                     .font(.headline.bold())
                     .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if appState.isSOSAlarmRinging {
                     Text("BERDERING")
@@ -177,25 +179,21 @@ struct EloraDevelopmentSimulationView: View {
                 }
             }
             
-            Text("Notifikasi SOS hanya muncul satu kali saja (tanpa pengulangan notifikasi bertubi-tubi), namun mengeluarkan suara dering berulang seperti panggilan telepon darurat hingga dimatikan oleh Keluarga atau Lansia.")
+            Text("Uji sinyal SOS atau Butuh Bantuan dengan dering panggilan darurat.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
             
             HStack(spacing: 12) {
                 Button {
                     Task {
                         await appState.triggerWatchSOSButton(source: "Simulasi: SOS Darurat")
                     }
-                    lastActionFeedback = "SOS Darurat dipicu: 1x Notifikasi + Suara Dering Telepon Berulang aktif."
+                    lastActionFeedback = "SOS Darurat dipicu beserta dering panggilan."
                 } label: {
-                    Label("Picu SOS + Dering", systemImage: "sos.circle.fill")
+                    Label("Picu SOS", systemImage: "sos.circle.fill")
                         .font(.caption.bold())
-                        .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .padding(.horizontal, 8)
                         .background(Color.red)
                         .foregroundStyle(.white)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -206,14 +204,12 @@ struct EloraDevelopmentSimulationView: View {
                     Task {
                         await appState.triggerWatchNeedAssistanceButton(source: "Simulasi: Butuh Bantuan")
                     }
-                    lastActionFeedback = "Butuh Bantuan dipicu: 1x Notifikasi + Suara Dering Panggilan Bantuan."
+                    lastActionFeedback = "Sinyal Butuh Bantuan dipicu."
                 } label: {
-                    Label("Picu Butuh Bantuan", systemImage: "hand.raised.fill")
+                    Label("Butuh Bantuan", systemImage: "hand.raised.fill")
                         .font(.caption.bold())
-                        .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .padding(.horizontal, 8)
                         .background(EloraTheme.primary)
                         .foregroundStyle(.white)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -225,14 +221,12 @@ struct EloraDevelopmentSimulationView: View {
                 HStack(spacing: 12) {
                     Button {
                         appState.turnOffActiveEmergency(by: "Keluarga (\(appState.currentUser.fullName))")
-                        lastActionFeedback = "Keluarga mematikan SOS & Butuh Bantuan serta menghentikan suara dering."
+                        lastActionFeedback = "Keluarga mematikan SOS & dering darurat."
                     } label: {
-                        Label("Matikan (Oleh Keluarga)", systemImage: "checkmark.shield.fill")
+                        Label("Matikan (Keluarga)", systemImage: "checkmark.shield.fill")
                             .font(.caption.bold())
-                            .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
-                            .padding(.horizontal, 8)
                             .background(Color.green)
                             .foregroundStyle(.white)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -242,14 +236,12 @@ struct EloraDevelopmentSimulationView: View {
                     Button {
                         let elderlyName = appState.currentElderly?.fullName ?? "Lansia"
                         appState.turnOffActiveEmergency(by: "Lansia (\(elderlyName))")
-                        lastActionFeedback = "Lansia mematikan SOS & Butuh Bantuan dari Apple Watch."
+                        lastActionFeedback = "Lansia mematikan SOS dari Apple Watch."
                     } label: {
-                        Label("Matikan (Oleh Lansia)", systemImage: "applewatch.radiowaves.left.and.right")
+                        Label("Matikan (Lansia)", systemImage: "applewatch.radiowaves.left.and.right")
                             .font(.caption.bold())
-                            .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
-                            .padding(.horizontal, 8)
                             .background(EloraTheme.primary)
                             .foregroundStyle(.white)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -259,9 +251,9 @@ struct EloraDevelopmentSimulationView: View {
                 
                 Button {
                     appState.silenceSOSRingingSoundOnly()
-                    lastActionFeedback = "Suara dering telepon darurat dibisukan (status insiden tetap aktif)."
+                    lastActionFeedback = "Suara dering dibisukan."
                 } label: {
-                    Label("Bisukan Suara Dering Saja", systemImage: "speaker.slash.fill")
+                    Label("Bisukan Dering Saja", systemImage: "speaker.slash.fill")
                         .font(.caption.bold())
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
@@ -277,11 +269,10 @@ struct EloraDevelopmentSimulationView: View {
     
     private var handGestureSensorSimulationCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 8) {
-                Label("Sensor Gerakan Tangan Lansia (Apple Watch)", systemImage: "hand.wave.fill")
+            HStack(alignment: .center, spacing: 8) {
+                Label("Sensor Gerakan Tangan Watch", systemImage: "hand.wave.fill")
                     .font(.headline.bold())
                     .foregroundStyle(EloraTheme.primary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if let lastGesture = appState.lastDetectedHandGesture {
                     Text(lastGesture.shortLabel)
@@ -294,19 +285,13 @@ struct EloraDevelopmentSimulationView: View {
                 }
             }
             
-            Text("Lansia dapat memicu sinyal SOS, meminta Butuh Bantuan, atau mematikan panggilan darurat cukup melalui gerakan tangan tertentu pada sensor Apple Watch.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-            
             VStack(spacing: 10) {
                 ForEach(HandGestureTriggerType.allCases) { gesture in
                     Button {
                         Task {
                             await appState.triggerHandGestureSensor(gesture)
                         }
-                        lastActionFeedback = "Sensor Gerakan Tangan: \(gesture.title) (\(gesture.sensorDescription))"
+                        lastActionFeedback = "Sensor Gerakan: \(gesture.title)"
                     } label: {
                         HStack(spacing: 14) {
                             Image(systemName: gesture.icon)
@@ -316,16 +301,13 @@ struct EloraDevelopmentSimulationView: View {
                                 .background(EloraTheme.primarySoft)
                                 .clipShape(Circle())
                             
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text(gesture.title)
                                     .font(.subheadline.bold())
                                     .foregroundStyle(.primary)
-                                    .fixedSize(horizontal: false, vertical: true)
                                 Text(gesture.sensorDescription)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                    .lineSpacing(2)
-                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 6)
                             Image(systemName: "play.circle.fill")
@@ -345,15 +327,14 @@ struct EloraDevelopmentSimulationView: View {
     
     private var allNotificationTesterCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 8) {
-                Label("Uji Semua Jenis Notifikasi (1x Muncul)", systemImage: "bell.badge.fill")
+            HStack(alignment: .center, spacing: 8) {
+                Label("Uji Notifikasi", systemImage: "bell.badge.fill")
                     .font(.headline.bold())
                     .foregroundStyle(EloraTheme.primary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button {
                     EloraNotificationAndHapticService.shared.resetIncidentDeduplication()
-                    lastActionFeedback = "Riwayat kunci notifikasi di-reset. Anda dapat menguji ulang seluruh notifikasi."
+                    lastActionFeedback = "Kunci notifikasi di-reset."
                 } label: {
                     Text("Reset Kunci")
                         .font(.caption2.bold())
@@ -366,15 +347,9 @@ struct EloraDevelopmentSimulationView: View {
                 .buttonStyle(.plain)
             }
             
-            Text("Uji setiap kategori notifikasi. Setiap insiden memiliki pengunci unik sehingga hanya memunculkan 1 kali notifikasi tanpa pengulangan bertubi-tubi.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-            
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 notificationTestButton(
-                    title: "Notifikasi SOS + Dering",
+                    title: "SOS + Dering",
                     icon: "sos.circle.fill",
                     color: .red
                 ) {
@@ -387,28 +362,28 @@ struct EloraDevelopmentSimulationView: View {
                         deduplicationKey: key,
                         startIncomingCallRingtone: true
                     )
-                    lastActionFeedback = "Uji Notifikasi SOS Darurat (1x notifikasi + dering panggilan berulang) dikirim."
+                    lastActionFeedback = "Notifikasi SOS dikirim."
                 }
                 
                 notificationTestButton(
-                    title: "Notifikasi Butuh Bantuan",
+                    title: "Butuh Bantuan",
                     icon: "hand.raised.fill",
                     color: EloraTheme.primary
                 ) {
                     let key = "dev-assist"
                     EloraNotificationAndHapticService.shared.scheduleImmediatePushNotification(
                         title: "Lansia Butuh Bantuan",
-                        body: "\(appState.currentElderly?.fullName ?? "Lansia") meminta bantuan pendamping keluarga.",
+                        body: "\(appState.currentElderly?.fullName ?? "Lansia") meminta bantuan keluarga.",
                         category: "EMERGENCY",
                         isUrgent: true,
                         deduplicationKey: key,
                         startIncomingCallRingtone: true
                     )
-                    lastActionFeedback = "Uji Notifikasi Butuh Bantuan dikirim."
+                    lastActionFeedback = "Notifikasi Butuh Bantuan dikirim."
                 }
                 
                 notificationTestButton(
-                    title: "Notifikasi Deteksi Jatuh",
+                    title: "Deteksi Jatuh",
                     icon: "figure.fall",
                     color: .orange
                 ) {
@@ -421,28 +396,28 @@ struct EloraDevelopmentSimulationView: View {
                         deduplicationKey: key,
                         startIncomingCallRingtone: true
                     )
-                    lastActionFeedback = "Uji Notifikasi Deteksi Jatuh dikirim."
+                    lastActionFeedback = "Notifikasi Deteksi Jatuh dikirim."
                 }
                 
                 notificationTestButton(
-                    title: "Notifikasi Anomali Vital",
+                    title: "Anomali Vital",
                     icon: "waveform.path.ecg",
                     color: .purple
                 ) {
                     let key = "dev-vital"
                     EloraNotificationAndHapticService.shared.scheduleImmediatePushNotification(
                         title: "Peringatan Tanda Vital",
-                        body: "Detak jantung 135 BPM & SpO2 90% terdeteksi pada lansia.",
+                        body: "Detak jantung 135 BPM & SpO2 90% terdeteksi.",
                         category: "HEALTH_ANOMALY",
                         isUrgent: true,
                         deduplicationKey: key,
                         startIncomingCallRingtone: false
                     )
-                    lastActionFeedback = "Uji Notifikasi Anomali Kesehatan (1x notifikasi tanpa dering telepon) dikirim."
+                    lastActionFeedback = "Notifikasi Anomali Vital dikirim."
                 }
                 
                 notificationTestButton(
-                    title: "Pengingat Jadwal Obat",
+                    title: "Jadwal Obat",
                     icon: "pills.fill",
                     color: EloraTheme.primary
                 ) {
@@ -454,11 +429,11 @@ struct EloraDevelopmentSimulationView: View {
                         isUrgent: false,
                         deduplicationKey: key
                     )
-                    lastActionFeedback = "Uji Notifikasi Pengingat Jadwal Obat dikirim."
+                    lastActionFeedback = "Notifikasi Pengingat Obat dikirim."
                 }
                 
                 notificationTestButton(
-                    title: "Pengingat Jadwal Makan",
+                    title: "Jadwal Makan",
                     icon: "fork.knife",
                     color: .green
                 ) {
@@ -470,11 +445,11 @@ struct EloraDevelopmentSimulationView: View {
                         isUrgent: false,
                         deduplicationKey: key
                     )
-                    lastActionFeedback = "Uji Notifikasi Pengingat Jadwal Makan dikirim."
+                    lastActionFeedback = "Notifikasi Pengingat Makan dikirim."
                 }
                 
                 notificationTestButton(
-                    title: "Notifikasi Keluar Zona Aman",
+                    title: "Keluar Zona Aman",
                     icon: "location.slash.fill",
                     color: .indigo
                 ) {
@@ -486,16 +461,16 @@ struct EloraDevelopmentSimulationView: View {
                         isUrgent: true,
                         deduplicationKey: key
                     )
-                    lastActionFeedback = "Uji Notifikasi Keluar Zona Aman dikirim."
+                    lastActionFeedback = "Notifikasi Keluar Zona Aman dikirim."
                 }
                 
                 notificationTestButton(
-                    title: "Hentikan Semua Dering",
+                    title: "Matikan Dering",
                     icon: "phone.down.fill",
                     color: .gray
                 ) {
                     EloraNotificationAndHapticService.shared.stopContinuousSOSRingtone(clearIncidentKey: true)
-                    lastActionFeedback = "Dering telepon darurat dihentikan."
+                    lastActionFeedback = "Dering telepon dihentikan."
                 }
             }
         }
@@ -515,11 +490,10 @@ struct EloraDevelopmentSimulationView: View {
                     .font(.caption.bold())
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
             .background(EloraTheme.primarySoft)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
@@ -528,13 +502,12 @@ struct EloraDevelopmentSimulationView: View {
     
     private var walkingLocationSimulationCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 8) {
-                Label("Simulasi Lokasi Seolah Sedang Berjalan", systemImage: "figure.walk.circle.fill")
+            HStack(alignment: .center, spacing: 8) {
+                Label("Simulasi Lansia Berjalan", systemImage: "figure.walk.circle.fill")
                     .font(.headline.bold())
                     .foregroundStyle(EloraTheme.primary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Text(appState.isWalkingSimulationActive ? "SEDANG JALAN" : "BERHENTI")
+                Text(appState.isWalkingSimulationActive ? "BERJALAN" : "BERHENTI")
                     .font(.caption2.bold())
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
@@ -544,15 +517,11 @@ struct EloraDevelopmentSimulationView: View {
             }
             
             if let loc = appState.latestLocation {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Posisi Saat Ini (Titik Rute #\(appState.currentWalkingWaypointIndex + 1)):")
-                        .font(.caption2.bold())
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
                     Text(loc.addressName)
                         .font(.subheadline.bold())
                         .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(String(format: "Koordinat: %.5f, %.5f • %@", loc.latitude, loc.longitude, loc.statusLabel))
+                    Text(String(format: "%.5f, %.5f • %@", loc.latitude, loc.longitude, loc.statusLabel))
                         .font(.caption)
                         .foregroundStyle(EloraTheme.primary)
                 }
@@ -566,21 +535,19 @@ struct EloraDevelopmentSimulationView: View {
                 Button {
                     if appState.isWalkingSimulationActive {
                         appState.stopSimulatedWalkingMovement()
-                        lastActionFeedback = "Simulasi lansia berjalan otomatis dihentikan."
+                        lastActionFeedback = "Simulasi berjalan dihentikan."
                     } else {
                         appState.startSimulatedWalkingMovement()
-                        lastActionFeedback = "Simulasi lansia berjalan otomatis dimulai (bergerak tiap 2.4 detik)."
+                        lastActionFeedback = "Simulasi berjalan otomatis dimulai."
                     }
                 } label: {
                     Label(
-                        appState.isWalkingSimulationActive ? "Hentikan Jalan Otomatis" : "Mulai Jalan Otomatis",
+                        appState.isWalkingSimulationActive ? "Hentikan Jalan" : "Mulai Jalan Otomatis",
                         systemImage: appState.isWalkingSimulationActive ? "pause.circle.fill" : "figure.walk.motion"
                     )
                     .font(.caption.bold())
-                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
-                    .padding(.horizontal, 8)
                     .background(appState.isWalkingSimulationActive ? Color.red : EloraTheme.primary)
                     .foregroundStyle(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -589,7 +556,7 @@ struct EloraDevelopmentSimulationView: View {
                 
                 Button {
                     appState.stepSimulatedWalkingLocation()
-                    lastActionFeedback = "Lansia melangkah ke titik rute berikutnya: \(appState.latestLocation?.addressName ?? "-")"
+                    lastActionFeedback = "Maju 1 titik: \(appState.latestLocation?.addressName ?? "-")"
                 } label: {
                     Label("Maju 1 Titik", systemImage: "forward.step.fill")
                         .font(.caption.bold())
@@ -607,7 +574,7 @@ struct EloraDevelopmentSimulationView: View {
     
     private var healthAndFallDetectionCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Simulasi Kesehatan & Deteksi Jatuh", systemImage: "heart.text.square.fill")
+            Label("Simulasi Kesehatan & Jatuh", systemImage: "heart.text.square.fill")
                 .font(.headline.bold())
                 .foregroundStyle(EloraTheme.primary)
             
@@ -616,14 +583,12 @@ struct EloraDevelopmentSimulationView: View {
                     Task {
                         await appState.triggerWatchFallDetection()
                     }
-                    lastActionFeedback = "Simulasi Deteksi Jatuh (3.2G) dipicu! Notifikasi 1x & dering telepon aktif."
+                    lastActionFeedback = "Simulasi Deteksi Jatuh dipicu."
                 } label: {
-                    Label("Simulasi Lansia Jatuh", systemImage: "figure.fall")
+                    Label("Simulasi Jatuh", systemImage: "figure.fall")
                         .font(.caption.bold())
-                        .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .padding(.horizontal, 8)
                         .background(Color.orange)
                         .foregroundStyle(.white)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -633,14 +598,12 @@ struct EloraDevelopmentSimulationView: View {
                 Button {
                     appState.cancelWatchFallAlertAsFine(resetTodayCount: true)
                     appState.turnOffActiveEmergency(by: "Reset Simulasi")
-                    lastActionFeedback = "Deteksi jatuh & status darurat di-reset ke kondisi aman."
+                    lastActionFeedback = "Status darurat di-reset ke kondisi aman."
                 } label: {
-                    Label("Reset Status Aman", systemImage: "arrow.counterclockwise.circle.fill")
+                    Label("Reset Aman", systemImage: "arrow.counterclockwise.circle.fill")
                         .font(.caption.bold())
-                        .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .padding(.horizontal, 8)
                         .background(EloraTheme.primarySoft)
                         .foregroundStyle(EloraTheme.primary)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -649,10 +612,6 @@ struct EloraDevelopmentSimulationView: View {
             }
             
             Divider()
-            
-            Text("Skenario Sensor Kesehatan:")
-                .font(.caption.bold())
-                .foregroundStyle(.secondary)
             
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -664,7 +623,7 @@ struct EloraDevelopmentSimulationView: View {
                             customSystolic = Double(appState.liveSimulatedSystolic)
                             customDiastolic = Double(appState.liveSimulatedDiastolic)
                             customStress = Double(appState.liveSimulatedStress)
-                            lastActionFeedback = "Skenario Kesehatan diterapkan: \(preset.rawValue)"
+                            lastActionFeedback = "Skenario diterapkan: \(preset.rawValue)"
                         } label: {
                             Text(preset.rawValue)
                                 .font(.caption.bold())
@@ -681,10 +640,10 @@ struct EloraDevelopmentSimulationView: View {
             
             VStack(spacing: 10) {
                 HStack {
-                    Text("Detak Jantung: \(Int(customHeartRate)) BPM")
+                    Text("Jantung: \(Int(customHeartRate)) BPM")
                         .font(.caption.bold())
                     Spacer()
-                    Text("Oksigen Darah (SpO2): \(Int(customOxygen))%")
+                    Text("SpO2: \(Int(customOxygen))%")
                         .font(.caption.bold())
                 }
                 Slider(value: $customHeartRate, in: 40...175, step: 1)
@@ -693,10 +652,10 @@ struct EloraDevelopmentSimulationView: View {
                     .tint(EloraTheme.primary)
                 
                 HStack {
-                    Text("Tekanan Darah: \(Int(customSystolic))/\(Int(customDiastolic)) mmHg")
+                    Text("Tensi: \(Int(customSystolic))/\(Int(customDiastolic)) mmHg")
                         .font(.caption.bold())
                     Spacer()
-                    Text("Tingkat Stres: \(Int(customStress))/100")
+                    Text("Stres: \(Int(customStress))/100")
                         .font(.caption.bold())
                 }
                 Slider(value: $customSystolic, in: 85...195, step: 1)
@@ -716,9 +675,9 @@ struct EloraDevelopmentSimulationView: View {
                             triggerAnomalyAlert: customHeartRate > 105 || customOxygen < 93
                         )
                     }
-                    lastActionFeedback = "Tanda vital diterapkan: Jantung \(Int(customHeartRate)) BPM, SpO2 \(Int(customOxygen))%, Tensi \(Int(customSystolic))/\(Int(customDiastolic))."
+                    lastActionFeedback = "Vital diterapkan: \(Int(customHeartRate)) BPM, SpO2 \(Int(customOxygen))%."
                 } label: {
-                    Label("Terapkan Nilai Tanda Vital", systemImage: "waveform.path.ecg")
+                    Label("Terapkan Tanda Vital", systemImage: "waveform.path.ecg")
                         .font(.caption.bold())
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -734,26 +693,22 @@ struct EloraDevelopmentSimulationView: View {
     
     private var elderlyProfileResetCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Pengaturan Awal Profil Lansia", systemImage: "person.badge.minus")
+            Label("Reset Data Profil Lansia", systemImage: "person.badge.minus")
                 .font(.headline.bold())
                 .foregroundStyle(EloraTheme.primary)
             
-            Text("Sesuai kebutuhan awal, profil lansia hanya menyimpan Nama Lengkap terlebih dahulu sementara data lainnya (nama panggilan, golongan darah, rumah sakit rujukan, dokter, nomor BPJS, dan catatan medis) dikosongkan sampai diisi manual oleh keluarga.")
+            Text("Kosongkan data profil lansia selain Nama Lengkap.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
             
             Button {
                 appState.resetElderlyProfileToEmptyExceptName()
-                lastActionFeedback = "Profil lansia dikosongkan: hanya Nama Lengkap (\(appState.currentElderly?.fullName ?? "-")) yang tersimpan, kolom lainnya kosong."
+                lastActionFeedback = "Profil lansia di-reset (hanya menyisakan Nama Lengkap)."
             } label: {
-                Label("Kosongkan Data Profil Lansia (Kecuali Nama)", systemImage: "eraser.fill")
+                Label("Kosongkan Profil Lansia (Kecuali Nama)", systemImage: "eraser.fill")
                     .font(.caption.bold())
-                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .padding(.horizontal, 10)
                     .background(EloraTheme.primarySoft)
                     .foregroundStyle(EloraTheme.primary)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

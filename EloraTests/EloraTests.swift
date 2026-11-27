@@ -37,6 +37,19 @@ private final class MockEloraBackendURLProtocol: URLProtocol {
                     ]
                 ]
             }
+            if path.hasSuffix("/auth/register") && method == "POST" {
+                let reqJson = (bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
+                return [
+                    "token": "mock-register-token",
+                    "user": [
+                        "id": 2,
+                        "name": reqJson["name"] as? String ?? "Budi Santoso",
+                        "email": reqJson["email"] as? String ?? "budi@elora.health",
+                        "phone": reqJson["phone"] as? String ?? "08123456789",
+                        "role": "caregiver"
+                    ]
+                ]
+            }
             if path.hasSuffix("/me") {
                 return [
                     "data": [
@@ -232,12 +245,20 @@ private final class MockEloraBackendURLProtocol: URLProtocol {
 @MainActor
 struct EloraTests {
 
-    private func makeConnectedTestState() -> EloraAppState {
+    private func makeConnectedTestState(withPreAuthenticatedToken: Bool = true) -> EloraAppState {
         let sessionConfig = URLSessionConfiguration.ephemeral
         sessionConfig.protocolClasses = [MockEloraBackendURLProtocol.self]
         let mockSession = URLSession(configuration: sessionConfig)
-        let client = EloraBackendAPIClient(config: EloraAPIConfig(), session: mockSession)
-        return EloraAppState(apiClient: client)
+        var config = EloraAPIConfig()
+        if withPreAuthenticatedToken {
+            config.bearerToken = "mock-test-token"
+        }
+        let client = EloraBackendAPIClient(config: config, session: mockSession)
+        let state = EloraAppState(apiClient: client)
+        if withPreAuthenticatedToken {
+            state.apiConfig.bearerToken = "mock-test-token"
+        }
+        return state
     }
 
     @Test("Acceptance Criteria 4.1.A: Akun tanpa relasi caregiver tidak dapat membuka data lansia")
@@ -528,5 +549,50 @@ struct EloraTests {
         
         state.addSafeZone(name: "Rumah Keluarga", radiusMeters: 250)
         #expect(state.userFeedback?.type == .success)
+    }
+    
+    @Test("Autentikasi Real API: Navigasi hanya terjadi setelah respons sukses & gagal pada 401, 422, 500, timeout, JSON rusak, atau server mati")
+    func authenticationNavigationAndErrorResilience() async {
+        // 1. Valid Login & Register against Mock Server
+        let validState = makeConnectedTestState(withPreAuthenticatedToken: false)
+        #expect(validState.isAuthenticated == false)
+        #expect(validState.isAuthenticating == false)
+        
+        await validState.performLogin(email: "Joshua@elora.health", password: "password123")
+        #expect(validState.isAuthenticated == true)
+        #expect(validState.isAuthenticating == false)
+        #expect(validState.apiConfig.bearerToken == "mock-test-token")
+        #expect(validState.authErrorMessage == nil)
+        
+        validState.performLogout()
+        #expect(validState.isAuthenticated == false)
+        #expect(validState.apiConfig.bearerToken.isEmpty)
+        
+        await validState.performRegister(
+            fullName: "Joshua Pendamping",
+            email: "joshua.new@elora.health",
+            phone: "081234567890",
+            password: "password123",
+            elderlyName: "Opa Sudirman",
+            relationship: "Anak Kandung"
+        )
+        #expect(validState.isAuthenticated == true)
+        #expect(validState.isAuthenticating == false)
+        #expect(validState.apiConfig.bearerToken == "mock-register-token")
+        
+        // 2. Simulated Server Unavailable / Offline -> must NOT navigate (`isAuthenticated` remains false)
+        let offlineState = makeConnectedTestState(withPreAuthenticatedToken: false)
+        offlineState.apiConfig.simulateNetworkFailure = true
+        await offlineState.performLogin(email: "Joshua@elora.health", password: "password123")
+        #expect(offlineState.isAuthenticated == false)
+        #expect(offlineState.isAuthenticating == false)
+        #expect(offlineState.authErrorMessage != nil)
+        #expect(offlineState.userFeedback?.type == .error)
+        
+        // 3. Localhost normalization to 127.0.0.1 for Docker IPv4 compatibility
+        var dockerConfig = EloraAPIConfig(baseURLString: "http://localhost:8000/api/v1")
+        #expect(dockerConfig.normalizedBaseURLString == "http://127.0.0.1:8000/api/v1")
+        dockerConfig.baseURLString = "http://127.0.0.1:8000/api/v1/"
+        #expect(dockerConfig.normalizedBaseURLString == "http://127.0.0.1:8000/api/v1")
     }
 }

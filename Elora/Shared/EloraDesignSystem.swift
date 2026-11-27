@@ -54,12 +54,16 @@ extension View {
     }
     
     func eloraDismissKeyboard() {
-        #if canImport(UIKit)
+        #if canImport(UIKit) && !os(watchOS)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #endif
     }
     
+    @ViewBuilder
     func eloraKeyboardDismissToolbar() -> some View {
+        #if os(watchOS)
+        self
+        #else
         toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -70,6 +74,7 @@ extension View {
                 .foregroundStyle(EloraTheme.primary)
             }
         }
+        #endif
     }
 }
 
@@ -311,6 +316,11 @@ struct EloraSOSRingingCallBannerView: View {
     
     var body: some View {
         if appState.isSOSAlarmRinging || !appState.activeEmergencyEvents.isEmpty {
+            let activeEvent = appState.activeEmergencyEvents.first
+            let currentTier = activeEvent?.currentEscalationIndex ?? 0
+            let u1Name = appState.user1Name.isEmpty ? "Pendamping Utama" : appState.user1Name
+            let u2Name = appState.user2Name.isEmpty ? "Anggota Keluarga" : appState.user2Name
+            
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 12) {
                     ZStack {
@@ -324,18 +334,29 @@ struct EloraSOSRingingCallBannerView: View {
                     }
                     
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(appState.isSOSAlarmRinging ? "DERING DARURAT AKTIF (NOTIFIKASI 1X)" : "STATUS DARURAT / BUTUH BANTUAN AKTIF")
-                            .font(.caption2.weight(.black))
-                            .foregroundStyle(.white.opacity(0.95))
-                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 6) {
+                            Text(appState.isSOSAlarmRinging ? "DERING DARURAT AKTIF" : "STATUS DARURAT AKTIF")
+                                .font(.caption2.weight(.black))
+                                .foregroundStyle(.white.opacity(0.95))
+                            
+                            Text(currentTier == 0 ? "• \(u1Name)" : "• \(u2Name) SIAP")
+                                .font(.caption2.weight(.black))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.22))
+                                .foregroundStyle(.white)
+                                .clipShape(Capsule())
+                        }
                         
-                        Text(appState.activeAlarmTitle.isEmpty ? (appState.activeEmergencyEvents.first?.triggerTitle ?? "Peringatan Darurat Lansia") : appState.activeAlarmTitle)
+                        Text(appState.activeAlarmTitle.isEmpty ? (activeEvent?.triggerTitle ?? "Peringatan Darurat Lansia") : appState.activeAlarmTitle)
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
                             .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
                         
-                        Text(appState.activeAlarmSubtitle.isEmpty ? (appState.activeEmergencyEvents.first?.triggerReason ?? "Keluarga atau lansia dapat mematikan peringatan ini jika kondisi sudah aman.") : appState.activeAlarmSubtitle)
+                        Text(currentTier == 1
+                             ? "\(u1Name) belum dapat merespons. Peringatan kini dialihkan ke \(u2Name) (Pendamping Keluarga • Tersambung ke Apple Watch)."
+                             : (appState.activeAlarmSubtitle.isEmpty ? (activeEvent?.triggerReason ?? "Keluarga atau lansia dapat mematikan peringatan ini jika kondisi sudah aman.") : appState.activeAlarmSubtitle))
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.92))
                             .lineSpacing(2)
@@ -345,8 +366,51 @@ struct EloraSOSRingingCallBannerView: View {
                 }
                 
                 VStack(spacing: 8) {
+                    if let ev = activeEvent, ev.state == .open {
+                        if ev.currentEscalationIndex == 0 {
+                            Button {
+                                appState.escalateToNextTier(eventId: ev.id)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "person.2.wave.2.fill")
+                                        .font(.caption.weight(.bold))
+                                    Text("Pendamping Utama Tidak Merespons → Alihkan ke \(u2Name)")
+                                        .font(.caption.weight(.bold))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .padding(.horizontal, 10)
+                                .background(Color.white.opacity(0.22))
+                                .foregroundStyle(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        } else if ev.currentEscalationIndex == 1 {
+                            Button {
+                                appState.acknowledgeEvent(eventId: ev.id, asUser2: true)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "checkmark.shield.fill")
+                                        .font(.caption.weight(.bold))
+                                    Text("\(u2Name) Siap Menangani Sekarang")
+                                        .font(.caption.weight(.bold))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .padding(.horizontal, 10)
+                                .background(Color.white.opacity(0.24))
+                                .foregroundStyle(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    
                     Button {
-                        appState.turnOffActiveEmergency(by: "Keluarga (\(appState.currentUser.fullName.isEmpty ? "Pendamping" : appState.currentUser.fullName))")
+                        let responderTag = appState.activeCaregiverSlot == 2 ? u2Name : (appState.currentUser.fullName.isEmpty ? u1Name : appState.currentUser.fullName)
+                        appState.turnOffActiveEmergency(by: "Keluarga (\(responderTag))")
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "phone.down.circle.fill")
@@ -521,6 +585,8 @@ struct EloraSplashScreenView: View {
 struct EloraAuthenticationView: View {
     @Bindable var appState: EloraAppState
     @State private var isRegisterMode: Bool = false
+    /// When true in registration mode, the caregiver does NOT enter an elderly name and instead joins an existing elderly profile via random Family Invitation Code (User 2)
+    @State private var isJoiningExistingElderly: Bool = false
     
     private enum AuthField: Hashable {
         case fullName
@@ -528,6 +594,7 @@ struct EloraAuthenticationView: View {
         case phone
         case password
         case elderlyName
+        case invitationCode
         case relationship
     }
     
@@ -535,12 +602,18 @@ struct EloraAuthenticationView: View {
     
     // Form Inputs (Connected to Live Backend Account)
     @State private var fullName: String = ""
-    @State private var email: String = "caregiver@elora.health"
+    @State private var email: String = ""
     @State private var phone: String = ""
-    @State private var password: String = "password123"
+    @State private var password: String = ""
     @State private var elderlyName: String = "Opa Sudirman"
+    @State private var invitationCode: String = ""
     @State private var relationship: String = "Anak Kandung"
     @State private var isSubmitting: Bool = false
+    @State private var authTask: Task<Void, Never>? = nil
+    
+    private var isAuthBusy: Bool {
+        isSubmitting || appState.isAuthenticating
+    }
     
     var body: some View {
         ZStack {
@@ -580,6 +653,7 @@ struct EloraAuthenticationView: View {
                     // Mode Switcher Pill (Masuk / Daftar)
                     HStack(spacing: 10) {
                         Button {
+                            guard !isAuthBusy else { return }
                             focusedField = nil
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 isRegisterMode = false
@@ -596,8 +670,10 @@ struct EloraAuthenticationView: View {
                                 .overlay(Capsule().stroke(EloraTheme.cardBorder, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
+                        .disabled(isAuthBusy)
                         
                         Button {
+                            guard !isAuthBusy else { return }
                             focusedField = nil
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 isRegisterMode = true
@@ -614,6 +690,7 @@ struct EloraAuthenticationView: View {
                                 .overlay(Capsule().stroke(EloraTheme.cardBorder, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
+                        .disabled(isAuthBusy)
                     }
                     
                     // Form Card
@@ -625,15 +702,13 @@ struct EloraAuthenticationView: View {
                                     .foregroundStyle(.secondary)
                                 TextField("Nama Lengkap", text: $fullName)
                                     .focused($focusedField, equals: .fullName)
-                                    .textContentType(.name)
+                                    .autocorrectionDisabled()
                                     .submitLabel(.next)
                                     .onSubmit { focusedField = .email }
                                     .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
                                     .padding(13)
                                     .background(EloraTheme.primarySoft.opacity(0.5))
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { focusedField = .fullName }
                             }
                         }
                         
@@ -643,8 +718,9 @@ struct EloraAuthenticationView: View {
                                 .foregroundStyle(.secondary)
                             TextField("email@elora.id", text: $email)
                                 .focused($focusedField, equals: .email)
+                                #if !os(watchOS)
                                 .keyboardType(.emailAddress)
-                                .textContentType(.emailAddress)
+                                #endif
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .submitLabel(.next)
@@ -653,8 +729,6 @@ struct EloraAuthenticationView: View {
                                 .padding(13)
                                 .background(EloraTheme.primarySoft.opacity(0.5))
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .contentShape(Rectangle())
-                                .onTapGesture { focusedField = .email }
                         }
                         
                         if isRegisterMode {
@@ -664,16 +738,16 @@ struct EloraAuthenticationView: View {
                                     .foregroundStyle(.secondary)
                                 TextField("+62 812...", text: $phone)
                                     .focused($focusedField, equals: .phone)
+                                    #if !os(watchOS)
                                     .keyboardType(.phonePad)
-                                    .textContentType(.telephoneNumber)
+                                    #endif
+                                    .autocorrectionDisabled()
                                     .submitLabel(.next)
                                     .onSubmit { focusedField = .password }
                                     .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
                                     .padding(13)
                                     .background(EloraTheme.primarySoft.opacity(0.5))
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { focusedField = .phone }
                             }
                         }
                         
@@ -683,11 +757,15 @@ struct EloraAuthenticationView: View {
                                 .foregroundStyle(.secondary)
                             SecureField("Masukkan kata sandi", text: $password)
                                 .focused($focusedField, equals: .password)
-                                .textContentType(isRegisterMode ? .newPassword : .password)
+                                #if !os(watchOS)
+                                .textContentType(.oneTimeCode)
+                                #endif
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
                                 .submitLabel(isRegisterMode ? .next : .go)
                                 .onSubmit {
                                     if isRegisterMode {
-                                        focusedField = .elderlyName
+                                        focusedField = isJoiningExistingElderly ? .invitationCode : .elderlyName
                                     } else {
                                         submitAuthForm()
                                     }
@@ -696,8 +774,6 @@ struct EloraAuthenticationView: View {
                                 .padding(13)
                                 .background(EloraTheme.primarySoft.opacity(0.5))
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .contentShape(Rectangle())
-                                .onTapGesture { focusedField = .password }
                         }
                         
                         if isRegisterMode {
@@ -708,42 +784,151 @@ struct EloraAuthenticationView: View {
                                 .font(.subheadline.bold())
                                 .foregroundStyle(EloraTheme.primary)
                             
-                            Text("Cukup isi nama lengkap lansia terlebih dahulu. Data profil lainnya akan dikosongkan dan dapat dilengkapi nanti.")
+                            Text("Pilih apakah ingin memasukkan data lansia baru atau sudah punya lansia di akun keluarga lalu masukkan kode undangan.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true)
                             
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Nama Lengkap Lansia")
-                                    .font(.caption.bold())
-                                    .foregroundStyle(.secondary)
-                                TextField("Masukkan nama lengkap lansia", text: $elderlyName)
-                                    .focused($focusedField, equals: .elderlyName)
-                                    .submitLabel(.next)
-                                    .onSubmit { focusedField = .relationship }
-                                    .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
-                                    .padding(13)
-                                    .background(EloraTheme.primarySoft.opacity(0.5))
+                            // Two-Option Selector: Data Lansia Baru vs Sudah Punya Lansia (Kode Undangan)
+                            HStack(spacing: 8) {
+                                Button {
+                                    focusedField = nil
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        isJoiningExistingElderly = false
+                                        appState.authErrorMessage = nil
+                                        if relationship == "Saudara Kandung" {
+                                            relationship = "Anak Kandung"
+                                        }
+                                    }
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: "person.badge.plus")
+                                            .font(.subheadline.bold())
+                                        Text("Data Lansia Baru")
+                                            .font(.caption.bold())
+                                            .multilineTextAlignment(.center)
+                                        Text("Pendamping Utama")
+                                            .font(.caption2)
+                                            .opacity(0.85)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .padding(.horizontal, 8)
+                                    .background(!isJoiningExistingElderly ? EloraTheme.primary : EloraTheme.primarySoft.opacity(0.55))
+                                    .foregroundStyle(!isJoiningExistingElderly ? .white : EloraTheme.primary)
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { focusedField = .elderlyName }
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(!isJoiningExistingElderly ? EloraTheme.primary : EloraTheme.cardBorder, lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                
+                                Button {
+                                    focusedField = nil
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        isJoiningExistingElderly = true
+                                        appState.authErrorMessage = nil
+                                        if relationship == "Anak Kandung" {
+                                            relationship = "Saudara Kandung"
+                                        }
+                                    }
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: "ticket.fill")
+                                            .font(.subheadline.bold())
+                                        Text("Sudah Punya Lansia")
+                                            .font(.caption.bold())
+                                            .multilineTextAlignment(.center)
+                                        Text("Pakai Kode Undangan")
+                                            .font(.caption2)
+                                            .opacity(0.85)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .padding(.horizontal, 8)
+                                    .background(isJoiningExistingElderly ? EloraTheme.primary : EloraTheme.primarySoft.opacity(0.55))
+                                    .foregroundStyle(isJoiningExistingElderly ? .white : EloraTheme.primary)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(isJoiningExistingElderly ? EloraTheme.primary : EloraTheme.cardBorder, lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            
+                            if !isJoiningExistingElderly {
+                                // Option 1: Enter New Elderly Name
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Nama Lengkap Lansia")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.secondary)
+                                    TextField("Masukkan nama lengkap lansia", text: $elderlyName)
+                                        .focused($focusedField, equals: .elderlyName)
+                                        .autocorrectionDisabled()
+                                        .submitLabel(.next)
+                                        .onSubmit { focusedField = .relationship }
+                                        .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                                        .padding(13)
+                                        .background(EloraTheme.primarySoft.opacity(0.5))
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    
+                                    Text("Setelah terdaftar, kode undangan keluarga acak akan tersedia di halaman Profil & Info Keluarga untuk dibagikan ke anggota keluarga lain.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            } else {
+                                // Option 2: Already Have Elderly -> Enter Family Invitation Code (Initially EMPTY, user inputs code shared from family info)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Kode Undangan Keluarga")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.secondary)
+                                    
+                                    TextField("Masukkan kode undangan dari info keluarga", text: $invitationCode)
+                                        .focused($focusedField, equals: .invitationCode)
+                                        .textInputAutocapitalization(.characters)
+                                        .autocorrectionDisabled()
+                                        .font(.subheadline.monospaced().bold())
+                                        .submitLabel(.next)
+                                        .onSubmit { focusedField = .relationship }
+                                        .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                                        .padding(13)
+                                        .background(EloraTheme.primarySoft.opacity(0.5))
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Image(systemName: "applewatch.radiowaves.left.and.right")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(EloraTheme.primary)
+                                            .padding(.top, 1)
+                                        Text("Tidak perlu mengisi nama lansia lagi. Masukkan kode undangan acak yang dibagikan dari halaman Info Keluarga yang sudah memiliki lansia. Akun Anda akan otomatis terhubung ke lansia serta Apple Watch yang sama.")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineSpacing(2)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .padding(10)
+                                    .background(EloraTheme.primarySoft.opacity(0.6))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
                             }
                             
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Hubungan Keluarga")
                                     .font(.caption.bold())
                                     .foregroundStyle(.secondary)
-                                TextField("Misal: Anak Kandung", text: $relationship)
+                                TextField(isJoiningExistingElderly ? "Misal: Saudara Kandung / Keponakan" : "Misal: Anak Kandung", text: $relationship)
                                     .focused($focusedField, equals: .relationship)
+                                    .autocorrectionDisabled()
                                     .submitLabel(.go)
                                     .onSubmit { submitAuthForm() }
                                     .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
                                     .padding(13)
                                     .background(EloraTheme.primarySoft.opacity(0.5))
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { focusedField = .relationship }
                             }
                         }
                         
@@ -753,29 +938,59 @@ struct EloraAuthenticationView: View {
                             submitAuthForm()
                         } label: {
                             HStack(spacing: 10) {
-                                if isSubmitting {
+                                if isAuthBusy {
                                     ProgressView()
                                         .tint(.white)
                                 }
-                                Text(isRegisterMode ? "Daftar & Hubungkan Lansia" : "Masuk Sekarang")
+                                Text(isAuthBusy
+                                     ? (isRegisterMode ? "Mendaftarkan Akun..." : "Memverifikasi Akun...")
+                                     : (isRegisterMode
+                                        ? (isJoiningExistingElderly ? "Daftar & Gabung dengan Kode Undangan" : "Daftar & Hubungkan Lansia")
+                                        : "Masuk Sekarang"))
                                     .font(.headline.bold())
+                                    .multilineTextAlignment(.center)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 15)
-                            .background(EloraTheme.primary)
+                            .padding(.horizontal, 12)
+                            .background(isAuthBusy ? EloraTheme.primary.opacity(0.65) : EloraTheme.primary)
                             .foregroundStyle(.white)
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .disabled(isAuthBusy)
                         .padding(.top, 6)
+                        
+                        if isAuthBusy {
+                            Button {
+                                authTask?.cancel()
+                                authTask = nil
+                                appState.cancelActiveAuthentication()
+                                isSubmitting = false
+                            } label: {
+                                Text("Batalkan Permintaan")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     .eloraCard()
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 20)
             }
+            #if !os(watchOS)
             .scrollDismissesKeyboard(.interactively)
+            #endif
         }
+        .onDisappear {
+            authTask?.cancel()
+            authTask = nil
+        }
+        #if !os(watchOS)
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -786,13 +1001,19 @@ struct EloraAuthenticationView: View {
                 .foregroundStyle(EloraTheme.primary)
             }
         }
+        #endif
     }
     
     private func submitAuthForm() {
+        guard !isAuthBusy else { return }
         focusedField = nil
-        guard !isSubmitting else { return }
         isSubmitting = true
-        Task {
+        authTask?.cancel()
+        authTask = Task { @MainActor in
+            defer {
+                isSubmitting = false
+                authTask = nil
+            }
             if isRegisterMode {
                 await appState.performRegister(
                     fullName: fullName,
@@ -800,12 +1021,13 @@ struct EloraAuthenticationView: View {
                     phone: phone,
                     password: password,
                     elderlyName: elderlyName,
-                    relationship: relationship
+                    relationship: relationship,
+                    isJoiningExistingElderly: isJoiningExistingElderly,
+                    invitationCode: invitationCode
                 )
             } else {
                 await appState.performLogin(email: email, password: password)
             }
-            isSubmitting = false
         }
     }
 }

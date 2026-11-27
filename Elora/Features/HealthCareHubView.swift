@@ -1569,7 +1569,9 @@ struct HealthCareHubView: View {
                         Text("Perempuan").tag("female")
                     }
                     TextField("Nomor Telepon Lansia", text: $editElderlyPhone)
+                        #if !os(watchOS)
                         .keyboardType(.phonePad)
+                        #endif
                     TextField("Hubungan Keluarga (mis. Ayah / Ibu)", text: $editElderlyRelationship)
                 }
                 
@@ -1581,7 +1583,9 @@ struct HealthCareHubView: View {
                     }
                     TextField("Nama Rumah Sakit Biasa / Rujukan", text: $editPreferredHospital)
                     TextField("Nomor Telepon RS / IGD", text: $editPreferredHospitalPhone)
+                        #if !os(watchOS)
                         .keyboardType(.phonePad)
+                        #endif
                     TextField("Alamat / Unit Layanan RS", text: $editPreferredHospitalAddress)
                 }
                 
@@ -1719,7 +1723,9 @@ struct HealthCareHubView: View {
                         text: $backupContactName
                     )
                     TextField("Nomor Telepon / WhatsApp / IGD", text: $backupContactPhone)
+                        #if !os(watchOS)
                         .keyboardType(.phonePad)
+                        #endif
                     TextField(
                         backupContactCategory == .hospital
                         ? "Keterangan Layanan (mis. IGD 24 Jam & Ambulans)"

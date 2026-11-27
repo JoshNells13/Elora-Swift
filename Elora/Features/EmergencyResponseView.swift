@@ -36,6 +36,7 @@ struct EmergencyResponseView: View {
                     ScrollView {
                         VStack(spacing: 22) {
                             if selectedSection == .activeSOS {
+                                dualCaregiverWatchReadinessCard
                                 quickEmergencyHeaderCard
                                 
                                 if activeEvents.isEmpty {
@@ -161,14 +162,11 @@ struct EmergencyResponseView: View {
                     .font(.largeTitle)
                     .foregroundStyle(Color.red)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Pemantauan Darurat & SOS Langsung")
+                    Text("Pemantauan Darurat & SOS")
                         .font(.headline)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Setiap sinyal SOS, Deteksi Kesehatan, atau Deteksi Jatuh dari Apple Watch lansia maupun sistem ELORA tampil otomatis di halaman ini beserta urutan kontak eskalasi keluarga, tetangga, dan rumah sakit rujukan.")
+                    Text("Sinyal SOS, kesehatan, dan jatuh dari Apple Watch lansia beserta kontak eskalasi darurat.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             
@@ -252,6 +250,76 @@ struct EmergencyResponseView: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+        }
+        .eloraCard()
+    }
+    
+    // MARK: - Dual-Caregiver Watch Readiness & Escalation Card (Read-Only Info, No Account Swap)
+    
+    private var dualCaregiverWatchReadinessCard: some View {
+        let u1Name = appState.user1Name.isEmpty ? "Budi Santoso" : appState.user1Name
+        let u2Name = appState.user2Name.isEmpty ? "Siti Rahma" : appState.user2Name
+        let elderlyTitle = appState.currentElderly?.fullName ?? "Lansia"
+        
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Siaga Pendamping Keluarga (Tersambung Apple Watch)", systemImage: "person.2.wave.2.fill")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(EloraTheme.primary)
+                Spacer()
+                HStack(spacing: 4) {
+                    Image(systemName: "applewatch.radiowaves.left.and.right")
+                    Text("Tersambung")
+                }
+                .font(.caption2.bold())
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.green.opacity(0.14))
+                .foregroundStyle(.green)
+                .clipShape(Capsule())
+            }
+            
+            Text("Jika pendamping utama tidak merespons, panggilan darurat otomatis dialihkan ke pendamping keluarga.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "person.crop.circle.fill")
+                        .font(.subheadline.bold())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Urutan #1 • Utama")
+                            .font(.caption.bold())
+                        Text("\(u1Name) • Watch Aktif")
+                            .font(.caption2)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity)
+                .background(EloraTheme.primarySoft.opacity(0.65))
+                .foregroundStyle(EloraTheme.primary)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                
+                HStack(spacing: 8) {
+                    Image(systemName: "person.crop.circle.badge.checkmark")
+                        .font(.subheadline.bold())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Urutan #2 • Siaga")
+                            .font(.caption.bold())
+                        Text("\(u2Name) • Watch Aktif")
+                            .font(.caption2)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity)
+                .background(EloraTheme.primarySoft.opacity(0.65))
+                .foregroundStyle(EloraTheme.primary)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
         .eloraCard()
@@ -453,16 +521,69 @@ struct EmergencyResponseView: View {
             }
             
             if event.state != .resolved {
+                let u1Name = appState.user1Name.isEmpty ? "Pendamping Utama" : appState.user1Name
+                let u2Name = appState.user2Name.isEmpty ? "Pendamping Keluarga" : appState.user2Name
+                
                 VStack(spacing: 10) {
+                    if event.state == .open {
+                        if event.currentEscalationIndex == 0 {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    appState.escalateToNextTier(eventId: event.id)
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "person.2.wave.2.fill")
+                                        .font(.caption.bold())
+                                    Text("\(u1Name) Tidak Bisa / Tidak Merespons → Alihkan ke \(u2Name)")
+                                        .font(.caption.bold())
+                                        .multilineTextAlignment(.center)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .padding(.horizontal, 10)
+                                .background(Color.orange.opacity(0.16))
+                                .foregroundStyle(Color.orange)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(Color.orange.opacity(0.45), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        } else if event.currentEscalationIndex == 1 {
+                            HStack(spacing: 8) {
+                                Image(systemName: "bell.and.waves.left.and.right.fill")
+                                    .foregroundStyle(.orange)
+                                Text("\(u1Name) tidak merespons. Kini \(u2Name) (Pendamping Keluarga • Tersambung Watch) Siap Menangani!")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.primary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.orange.opacity(0.14))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+                    
                     HStack(spacing: 10) {
                         if event.state == .open {
                             Button {
                                 withAnimation(.easeInOut(duration: 0.25)) {
-                                    appState.acknowledgeEvent(eventId: event.id)
+                                    appState.acknowledgeEvent(
+                                        eventId: event.id,
+                                        asUser2: event.currentEscalationIndex == 1 || appState.activeCaregiverSlot == 2
+                                    )
                                     selectedSection = .history
                                 }
                             } label: {
-                                Label("Tangani (Hentikan Dering)", systemImage: "hand.raised.fill")
+                                Label(
+                                    event.currentEscalationIndex == 1 || appState.activeCaregiverSlot == 2
+                                        ? "Tangani oleh \(u2Name)"
+                                        : "Tangani oleh \(u1Name)",
+                                    systemImage: "hand.raised.fill"
+                                )
                                     .font(.caption.bold())
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 8)
@@ -487,7 +608,8 @@ struct EmergencyResponseView: View {
                     
                     Button {
                         withAnimation(.easeInOut(duration: 0.25)) {
-                            appState.turnOffActiveEmergency(by: "Keluarga (Pendamping)")
+                            let responderLabel = appState.activeCaregiverSlot == 2 ? u2Name : u1Name
+                            appState.turnOffActiveEmergency(by: "Keluarga (\(responderLabel))")
                         }
                     } label: {
                         Label("Matikan SOS & Butuh Bantuan Sekarang (Lansia Aman)", systemImage: "phone.down.fill")

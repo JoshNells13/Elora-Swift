@@ -6,6 +6,7 @@ struct FamilyDashboardView: View {
     @State private var showingNotifications = false
     @State private var selectedHealthDetail: HealthSample?
     @State private var showingDeviceDetail = false
+    @State private var showingSimulationSheet = false
     
     var unreadNotificationsCount: Int {
         appState.notifications.filter { !$0.isRead }.count
@@ -92,6 +93,9 @@ struct FamilyDashboardView: View {
             }
             .sheet(isPresented: $showingDeviceDetail) {
                 DeviceStatusDetailSheet(appState: appState)
+            }
+            .sheet(isPresented: $showingSimulationSheet) {
+                EloraDevelopmentSimulationView(appState: appState)
             }
         }
     }
@@ -367,7 +371,7 @@ struct FamilyDashboardView: View {
                 }
                 
                 Button {
-                    selectedTab = 5
+                    showingSimulationSheet = true
                 } label: {
                     VStack(alignment: .leading, spacing: 10) {
                         Image(systemName: "slider.horizontal.below.square.and.square.filled")
@@ -804,7 +808,9 @@ struct DeviceStatusDetailSheet: View {
                         TextField("Masukkan 6 digit kode jam", text: $codeInput)
                             .font(.system(.body, design: .monospaced).bold())
                             .focused($isCodeFieldFocused)
+                            #if !os(watchOS)
                             .keyboardType(.numberPad)
+                            #endif
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .submitLabel(.done)
