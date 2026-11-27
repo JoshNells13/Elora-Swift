@@ -94,9 +94,7 @@ struct FamilyDashboardView: View {
             .sheet(isPresented: $showingDeviceDetail) {
                 DeviceStatusDetailSheet(appState: appState)
             }
-            .sheet(isPresented: $showingSimulationSheet) {
-                EloraDevelopmentSimulationView(appState: appState)
-            }
+
         }
     }
     

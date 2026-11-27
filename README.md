@@ -4,9 +4,9 @@
 
 ---
 
-## Navigasi Utama (5 Tab Tanpa Menu *More*)
+## Navigasi Utama
 
-Aplikasi menggunakan 5 tab utama yang ringkas, lega, dan langsung berakhir di **Profil** (tanpa menu *More*):
+Aplikasi menggunakan 5 tab utama yang ringkas, lega, dan langsung berakhir di **Profil** 
 1. **Beranda (`FamilyDashboardView`)** — Ringkasan kondisi lansia, tindakan cepat keluarga, status Apple Watch, dan akses langsung ke **Pusat Simulasi**.
 2. **Lokasi (`LocationAndSafeJourneyView`)** — Peta posisi lansia, Area Aman (*Safe Zone*), dan Perjalanan Aman (*Safe Journey*).
 3. **Darurat (`EmergencyResponseView`)** — Pemantauan SOS aktif, siaga eskalasi multi-pendamping keluarga, dan riwayat penanganan darurat.
@@ -88,7 +88,4 @@ Aplikasi menggunakan 5 tab utama yang ringkas, lega, dan langsung berakhir di **
 
 ---
 
-## Catatan Pengaturan Lokal & Privasi
 
-- Secara default, konfigurasi API di [`EloraAPIConfig`](Elora/Shared/EloraProviders.swift) mengarah ke server pengembangan lokal (`http://localhost:8000/api/v1`) dengan dukungan *fallback* lokal yang menjaga profil dan simulasi tetap berjalan mulus meskipun server lokal sedang tidak aktif.
-- Pastikan kredensial, token, sertifikat *signing*, file `.env`, dan folder `xcuserdata/` tidak pernah di-*commit* ke repositori publik (sudah diatur di `.gitignore`).
