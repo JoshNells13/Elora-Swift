@@ -149,10 +149,16 @@ final class EloraAppState {
     var user1Email: String = "caregiver@elora.health"
     var user1Phone: String = "+62 812-3456-7890"
     var user1Relationship: String = "Anak Kandung"
-    var user2Name: String = "Siti Rahma"
-    var user2Email: String = "keluarga2@elora.health"
-    var user2Phone: String = "+62 813-9876-5432"
+    var user2Name: String = ""
+    var user2Email: String = ""
+    var user2Phone: String = ""
     var user2Relationship: String = "Saudara Kandung"
+    
+    var hasConnectedSecondCaregiver: Bool {
+        !user2Name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    
+    private var locationHistorySamplingStepCount: Int = 0
     
     var currentElderly: ElderlyProfile? {
         guard currentUser.hasActiveRelation,
@@ -241,8 +247,8 @@ final class EloraAppState {
     var isWalkingSimulationActive: Bool = false
     var currentWalkingWaypointIndex: Int = 0
     private var walkingSimulationTask: Task<Void, Never>? = nil
-    /// Keeps elderly profile fields empty (except fullName) when initialized/reset until edited by user
-    var keepElderlyProfileFieldsEmptyUntilEdited: Bool = false
+    /// Keeps elderly profile fields empty (except fullName and relationship) when initialized/reset until edited by user
+    var keepElderlyProfileFieldsEmptyUntilEdited: Bool = true
     
     let simulatedWalkingRoute: [WalkingWaypoint] = [
         WalkingWaypoint(stepNumber: 1, name: "Teras Rumah Lansia (Bintaro Sektor 7)", latitude: -6.2738, longitude: 106.7248, distanceFromHomeMeters: 0, isOutsideSafeZone: false),
@@ -335,7 +341,6 @@ final class EloraAppState {
         let resolvedClient = apiClient ?? .shared
         self.apiClient = resolvedClient
         self.apiConfig = resolvedClient.config
-        ensureDefaultHealthSamplesInitialized()
         EloraNotificationAndHapticService.shared.onAlarmStateChanged = { [weak self] ringing in
             guard let self else { return }
             self.isSOSAlarmRinging = ringing
@@ -381,8 +386,15 @@ final class EloraAppState {
                 self.deviceStatus.lastSyncTime = Date()
                 applyLiveSimulatedVitalsToHealthSamples()
                 updateAutomaticWatchLocationOnPaired(pushToServer: false)
+            } else {
+                self.healthSamples = []
+                self.latestLocation = nil
+                self.locationHistory = []
             }
         } else {
+            self.healthSamples = []
+            self.latestLocation = nil
+            self.locationHistory = []
             let nowTs = Date().timeIntervalSince1970
             self.lastHandledWatchFallTimestamp = nowTs
             self.lastHandledWatchSOSTimestamp = nowTs
@@ -956,6 +968,11 @@ final class EloraAppState {
                             if local.isPaired {
                                 self.applyLiveSimulatedVitalsToHealthSamples()
                                 self.updateAutomaticWatchLocationOnPaired(pushToServer: true)
+                            } else {
+                                self.stopSimulatedWalkingMovement()
+                                self.healthSamples = []
+                                self.latestLocation = nil
+                                self.locationHistory = []
                             }
                         }
                     }
@@ -1142,6 +1159,18 @@ final class EloraAppState {
             return false
         }
         
+        if let local = readSharedLocalWatchState(), !local.isPaired, let bridgeCode = local.code, bridgeCode.count == 6 {
+            currentWatchPairingCode = bridgeCode
+        }
+        
+        guard cleanedInput == currentWatchPairingCode else {
+            let errMsg = "Kode yang dimasukkan tidak sesuai dengan kode yang tampil di layar Apple Watch. Periksa layar Apple Watch lalu coba lagi."
+            watchPairingErrorMessage = errMsg
+            watchPairingSuccessMessage = nil
+            showFeedback(type: .error, title: "Kode Jam Tidak Sesuai", message: errMsg)
+            return false
+        }
+        
         currentWatchPairingCode = cleanedInput
         watchPairingErrorMessage = nil
         isWatchPaired = true
@@ -1221,12 +1250,20 @@ final class EloraAppState {
     }
     
     func disconnectAppleWatch() {
+        stopSimulatedWalkingMovement()
         isWatchPaired = false
         deviceStatus.isActive = false
         deviceStatus.connectionState = .offline
+        deviceStatus.batteryLevel = nil
+        deviceStatus.lastSeenAt = nil
+        deviceStatus.lastSyncTime = nil
         watchPairingErrorMessage = nil
         watchPairingSuccessMessage = nil
         activeWatchVibrationBanner = nil
+        healthSamples = []
+        latestLocation = nil
+        locationHistory = []
+        locationHistorySamplingStepCount = 0
         
         var nextCode = String(format: "%06d", Int.random(in: 100000...999999))
         while nextCode == currentWatchPairingCode {
@@ -1241,6 +1278,11 @@ final class EloraAppState {
         
         let elderlyName = currentElderly?.fullName ?? "Lansia"
         statusBannerMessage = "Koneksi Apple Watch diputuskan. Aliran sensor vital live dihentikan sementara hingga jam disambungkan kembali."
+        showFeedback(
+            type: .info,
+            title: "Koneksi Apple Watch Diputuskan",
+            message: "Sambungan ke Apple Watch \(elderlyName) telah diputuskan. Data kesehatan & lokasi jam telah dikosongkan dan kode baru tampil di layar jam."
+        )
         
         notifications.insert(
             AppNotificationItem(
@@ -1331,8 +1373,8 @@ final class EloraAppState {
         }
     }
     
-    func simulateLocationPreset(name: String, latitude: Double, longitude: Double, isOutsideSafeZone: Bool = false) {
-        guard currentUser.locationAuthorized else { return }
+    func simulateLocationPreset(name: String, latitude: Double, longitude: Double, isOutsideSafeZone: Bool = false, recordInHistory: Bool = true) {
+        guard currentUser.locationAuthorized, isWatchPaired else { return }
         let now = Date()
         liveSimulatedLatitude = latitude
         liveSimulatedLongitude = longitude
@@ -1353,7 +1395,13 @@ final class EloraAppState {
         )
         withAnimation(.easeInOut(duration: 0.25)) {
             self.latestLocation = sample
-            self.locationHistory.insert(sample, at: 0)
+            if recordInHistory {
+                self.locationHistory.removeAll(where: { $0.addressName == sample.addressName })
+                self.locationHistory.insert(sample, at: 0)
+                if self.locationHistory.count > 5 {
+                    self.locationHistory = Array(self.locationHistory.prefix(5))
+                }
+            }
         }
         writeSharedLocalWatchState(isPaired: isWatchPaired, code: isWatchPaired ? nil : currentWatchPairingCode)
         
@@ -1403,10 +1451,10 @@ final class EloraAppState {
     }
     
     func requestCurrentDeviceLocation(centerSafeZoneHere: Bool = false) {
-        guard currentUser.locationAuthorized else { return }
+        guard currentUser.locationAuthorized, isWatchPaired else { return }
         isUsingCurrentDeviceLocation = true
         EloraLiveLocationService.shared.requestAndFetchCurrentLocation { [weak self] liveSample in
-            guard let self, self.currentUser.locationAuthorized else { return }
+            guard let self, self.currentUser.locationAuthorized, self.isWatchPaired else { return }
             let isOnline = (self.deviceStatus.connectionState == .online && !self.apiConfig.simulateWatchOffline)
             var updatedSample = liveSample
             updatedSample.isDeviceOnline = isOnline
@@ -1417,6 +1465,9 @@ final class EloraAppState {
             
             if !self.locationHistory.contains(where: { $0.addressName == updatedSample.addressName }) {
                 self.locationHistory.insert(updatedSample, at: 0)
+                if self.locationHistory.count > 5 {
+                    self.locationHistory = Array(self.locationHistory.prefix(5))
+                }
             }
             
             if centerSafeZoneHere, !self.safeZones.isEmpty {
@@ -1462,7 +1513,7 @@ final class EloraAppState {
         }
     }
     
-    /// Ensures both Pendamping Utama and Pendamping Keluarga are linked to the elderly profile and both share the connected Apple Watch
+    /// Ensures Pendamping Utama (and Pendamping Keluarga if connected) are linked to the elderly profile
     func ensureDualCaregiverRelationshipsAndSharedWatch(forcePairWatch: Bool = false) {
         if activeCaregiverSlot == 1, !currentUser.fullName.isEmpty {
             user1Name = currentUser.fullName
@@ -1476,9 +1527,8 @@ final class EloraAppState {
         
         let recipientId = elderlyProfiles.first?.serverCareRecipientId ?? apiConfig.careRecipientId
         let resolvedUser1 = user1Name.isEmpty ? "Budi Santoso" : user1Name
-        let resolvedUser2 = user2Name.isEmpty ? "Siti Rahma" : user2Name
         
-        caregiverRelationships = [
+        var items: [CaregiverRelationshipItem] = [
             CaregiverRelationshipItem(
                 id: UUID(),
                 serverRelationshipId: 1,
@@ -1493,23 +1543,30 @@ final class EloraAppState {
                 canManageMedication: true,
                 canManageProfile: true,
                 consentStatus: .accepted
-            ),
-            CaregiverRelationshipItem(
-                id: UUID(),
-                serverRelationshipId: 2,
-                careRecipientId: recipientId,
-                userId: 2,
-                caregiverName: "\(resolvedUser2) (Pendamping Keluarga — Siap Siaga)",
-                relationship: user2Relationship.isEmpty ? "Saudara Kandung" : user2Relationship,
-                escalationOrder: 2,
-                isPrimary: false,
-                canViewLocation: true,
-                canViewHealth: true,
-                canManageMedication: true,
-                canManageProfile: true,
-                consentStatus: .accepted
             )
         ]
+        
+        if hasConnectedSecondCaregiver {
+            items.append(
+                CaregiverRelationshipItem(
+                    id: UUID(),
+                    serverRelationshipId: 2,
+                    careRecipientId: recipientId,
+                    userId: 2,
+                    caregiverName: "\(user2Name) (Pendamping Keluarga — Siap Siaga)",
+                    relationship: user2Relationship.isEmpty ? "Saudara Kandung" : user2Relationship,
+                    escalationOrder: 2,
+                    isPrimary: false,
+                    canViewLocation: true,
+                    canViewHealth: true,
+                    canManageMedication: true,
+                    canManageProfile: true,
+                    consentStatus: .accepted
+                )
+            )
+        }
+        
+        caregiverRelationships = items
         
         if forcePairWatch && !isWatchPaired {
             isWatchPaired = true
@@ -1535,8 +1592,16 @@ final class EloraAppState {
         }
     }
     
-    /// Switches the active logged-in caregiver perspective between Pendamping Utama (Urutan #1) and Pendamping Keluarga (Urutan #2) while keeping the shared Apple Watch paired for both
+    /// Switches the active logged-in caregiver perspective between Pendamping Utama (Urutan #1) and Pendamping Keluarga (Urutan #2)
     func switchActiveCaregiverUser(slot: Int, showToast: Bool = true) {
+        if slot == 2 && !hasConnectedSecondCaregiver {
+            showFeedback(
+                type: .warning,
+                title: "Belum Ada Keluarga Terhubung",
+                message: "Belum ada anggota keluarga lain yang terhubung. Bagikan atau masukkan kode undangan keluarga terlebih dahulu."
+            )
+            return
+        }
         let targetSlot = (slot == 2) ? 2 : 1
         withAnimation(.easeInOut(duration: 0.25)) {
             activeCaregiverSlot = targetSlot
@@ -1548,7 +1613,7 @@ final class EloraAppState {
                 currentUser.isPrimary = true
                 currentUser.escalationOrder = 1
             } else {
-                currentUser.fullName = user2Name.isEmpty ? "Siti Rahma" : user2Name
+                currentUser.fullName = user2Name
                 currentUser.email = user2Email
                 currentUser.phone = user2Phone
                 currentUser.role = .secondary
@@ -1557,7 +1622,7 @@ final class EloraAppState {
             }
             currentUser.hasActiveRelation = true
             currentUser.consentStatus = .accepted
-            ensureDualCaregiverRelationshipsAndSharedWatch(forcePairWatch: isWatchPaired)
+            ensureDualCaregiverRelationshipsAndSharedWatch(forcePairWatch: false)
         }
         if showToast {
             let elderlyTitle = currentElderly?.fullName ?? "Lansia"
@@ -1652,7 +1717,7 @@ final class EloraAppState {
             currentUser.fullName = resolvedName
             currentUser.email = trimmedEmail
             
-            if trimmedEmail.lowercased() == user2Email.lowercased() {
+            if !user2Email.isEmpty, trimmedEmail.lowercased() == user2Email.lowercased() {
                 activeCaregiverSlot = 2
                 if currentUser.phone.isEmpty { currentUser.phone = user2Phone }
                 currentUser.role = .secondary
@@ -1671,6 +1736,7 @@ final class EloraAppState {
             currentUser.hasActiveRelation = true
             currentUser.consentStatus = .accepted
             
+            keepElderlyProfileFieldsEmptyUntilEdited = true
             if elderlyProfiles.isEmpty {
                 elderlyProfiles = [
                     ElderlyProfile(
@@ -1681,7 +1747,7 @@ final class EloraAppState {
                         dateOfBirth: Date(),
                         gender: "",
                         phone: "",
-                        timezone: "Asia/Jakarta",
+                        timezone: "",
                         status: "active",
                         relationship: activeCaregiverSlot == 2 ? user2Relationship : user1Relationship,
                         avatarSymbol: "person.crop.circle.fill",
@@ -1697,7 +1763,16 @@ final class EloraAppState {
                 ]
             }
             
-            ensureDualCaregiverRelationshipsAndSharedWatch(forcePairWatch: true)
+            let localPaired = readSharedLocalWatchState()?.isPaired ?? false
+            isWatchPaired = localPaired
+            deviceStatus.isActive = localPaired
+            deviceStatus.connectionState = localPaired ? .online : .offline
+            if !localPaired {
+                healthSamples = []
+                latestLocation = nil
+                locationHistory = []
+            }
+            ensureDualCaregiverRelationshipsAndSharedWatch(forcePairWatch: false)
             isSkeletonLoading = false
             EloraAuthDiagnostics.log("7. Authentication succeeded (Login)", startTime: authStartTime)
             isAuthenticated = true
@@ -1837,6 +1912,7 @@ final class EloraAppState {
             
             if isJoiningExistingElderly {
                 // Mode 2: Family member joins an existing elderly profile via random Family Invitation Code without entering elderlyName
+                keepElderlyProfileFieldsEmptyUntilEdited = true
                 user2Name = trimmedName
                 user2Email = trimmedEmail
                 user2Phone = trimmedPhone
@@ -1853,7 +1929,7 @@ final class EloraAppState {
                             dateOfBirth: Date(),
                             gender: "",
                             phone: "",
-                            timezone: "Asia/Jakarta",
+                            timezone: "",
                             status: "active",
                             relationship: user2Relationship,
                             avatarSymbol: "person.crop.circle.fill",
@@ -1878,14 +1954,28 @@ final class EloraAppState {
                 currentUser.hasActiveRelation = true
                 currentUser.consentStatus = .accepted
                 
-                ensureDualCaregiverRelationshipsAndSharedWatch(forcePairWatch: true)
+                // Saat pertama kali Register jangan otomatis terhubung watch-nya
+                stopSimulatedWalkingMovement()
+                isWatchPaired = false
+                deviceStatus.isActive = false
+                deviceStatus.connectionState = .offline
+                deviceStatus.batteryLevel = nil
+                deviceStatus.lastSeenAt = nil
+                deviceStatus.lastSyncTime = nil
+                healthSamples = []
+                latestLocation = nil
+                locationHistory = []
+                locationHistorySamplingStepCount = 0
+                regenerateWatchPairingCode()
+                
+                ensureDualCaregiverRelationshipsAndSharedWatch(forcePairWatch: false)
                 let linkedElderlyName = currentElderly?.fullName ?? existingElderlyFallback
                 
                 notifications.insert(
                     AppNotificationItem(
                         id: UUID(),
                         title: "Keluarga Terhubung via Kode Undangan (\(trimmedCode))",
-                        body: "\(trimmedName) (Pendamping Keluarga • Urutan Eskalasi #2) kini terhubung ke profil \(linkedElderlyName) dan tersambung ke Apple Watch bersama \(user1Name). Siap menerima pengalihan darurat jika pendamping utama tidak merespons.",
+                        body: "\(trimmedName) (Pendamping Keluarga • Urutan Eskalasi #2) kini terhubung ke profil \(linkedElderlyName) bersama \(user1Name). Siap menerima pengalihan darurat jika pendamping utama tidak merespons.",
                         category: "CAREGIVER",
                         createdAt: Date(),
                         isRead: false
@@ -1900,7 +1990,7 @@ final class EloraAppState {
                 showFeedback(
                     type: .success,
                     title: "Terhubung dengan Kode Undangan!",
-                    message: "Akun \(trimmedName) berhasil terhubung ke profil \(linkedElderlyName) dengan kode \(trimmedCode) & langsung tersambung ke Apple Watch."
+                    message: "Akun \(trimmedName) berhasil terhubung ke profil \(linkedElderlyName) dengan kode \(trimmedCode). Masukkan kode dari layar Apple Watch untuk menyambungkan jam."
                 )
                 
                 Task { @MainActor [weak self] in
@@ -1911,10 +2001,16 @@ final class EloraAppState {
                 }
             } else {
                 // Mode 1: Primary caregiver registers a new elderly profile and gets a random Family Invitation Code to share
+                keepElderlyProfileFieldsEmptyUntilEdited = true
                 user1Name = trimmedName
                 user1Email = trimmedEmail
                 user1Phone = trimmedPhone
                 user1Relationship = relationPayload
+                // Pastikan keluarga terhubung awalnya kosong saat pendaftaran baru
+                user2Name = ""
+                user2Email = ""
+                user2Phone = ""
+                user2Relationship = "Saudara Kandung"
                 activeCaregiverSlot = 1
                 currentUser.fullName = trimmedName
                 currentUser.email = trimmedEmail
@@ -1933,7 +2029,7 @@ final class EloraAppState {
                         dateOfBirth: Date(),
                         gender: "",
                         phone: "",
-                        timezone: "Asia/Jakarta",
+                        timezone: "",
                         status: "active",
                         relationship: user1Relationship,
                         avatarSymbol: "person.crop.circle.fill",
@@ -1947,15 +2043,52 @@ final class EloraAppState {
                         pairingMode: .familySetupUnvalidated
                     )
                 ]
+                medicalID = DigitalMedicalID(
+                    serverProfileId: 0,
+                    careRecipientId: 1,
+                    fullName: trimmedElderly,
+                    dateOfBirth: Date(),
+                    bloodType: "",
+                    medicalConditions: [],
+                    allergies: [],
+                    conditionItems: [],
+                    allergyItems: [],
+                    backupContacts: [],
+                    routineMedications: [],
+                    emergencyContacts: [],
+                    preferredHospital: "",
+                    preferredHospitalPhone: "",
+                    preferredHospitalAddress: "",
+                    criticalNotes: "",
+                    primaryDoctorName: "",
+                    insuranceOrBPJSNumber: "",
+                    lastUpdated: Date(),
+                    emergencyAuditLogs: []
+                )
+                
+                // Saat pertama kali Register jangan otomatis terhubung watch-nya
+                stopSimulatedWalkingMovement()
+                isWatchPaired = false
+                deviceStatus.isActive = false
+                deviceStatus.connectionState = .offline
+                deviceStatus.batteryLevel = nil
+                deviceStatus.lastSeenAt = nil
+                deviceStatus.lastSyncTime = nil
+                healthSamples = []
+                latestLocation = nil
+                locationHistory = []
+                locationHistorySamplingStepCount = 0
+                regenerateWatchPairingCode()
+                
                 regenerateFamilyInvitationCode(showToast: false)
-                ensureDualCaregiverRelationshipsAndSharedWatch(forcePairWatch: true)
+                ensureDualCaregiverRelationshipsAndSharedWatch(forcePairWatch: false)
                 isSkeletonLoading = false
                 EloraAuthDiagnostics.log("7. Authentication succeeded (Register - New Elderly)", startTime: authStartTime)
                 isAuthenticated = true
                 showFeedback(
                     type: .success,
                     title: "Pendaftaran Berhasil (Kode: \(familyInvitationCode))",
-                    message: "Akun \(trimmedName) terhubung dengan \(trimmedElderly). Bagikan kode \(familyInvitationCode) dari Info Keluarga ke anggota keluarga lain."
+                    message: "Akun \(trimmedName) terhubung dengan \(trimmedElderly). Sambungkan Apple Watch dari layar jam & bagikan kode \(familyInvitationCode) ke anggota keluarga."
                 )
                 
                 Task { @MainActor [weak self] in
@@ -2007,10 +2140,24 @@ final class EloraAppState {
             }
         }
         
+        if user2Name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if activeCaregiverSlot == 2 && !currentUser.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                user2Name = currentUser.fullName
+                user2Email = currentUser.email
+                user2Phone = currentUser.phone
+            } else {
+                user2Name = "Siti Rahma"
+                user2Email = "siti.keluarga@elora.id"
+                user2Phone = "+62 813-7788-9900"
+            }
+            user2Relationship = "Saudara Kandung"
+        }
+        
         currentUser.hasActiveRelation = true
         currentUser.consentStatus = .accepted
+        ensureDualCaregiverRelationshipsAndSharedWatch(forcePairWatch: false)
         await refreshAllData()
-        let okMsg = "Akun Anda berhasil terhubung dengan profil lansia."
+        let okMsg = "Akun keluarga berhasil terhubung ke profil lansia sebagai Pendamping Keluarga (Urutan #2)."
         showFeedback(type: .success, title: "Berhasil Terhubung", message: okMsg)
         return (true, okMsg)
     }
@@ -2042,9 +2189,9 @@ final class EloraAppState {
                     fullName: fallbackName,
                     nickname: "",
                     dateOfBirth: Date(),
-                    gender: "Laki-laki",
-                    phone: "+62 812-8899-7766",
-                    timezone: "Asia/Jakarta",
+                    gender: "",
+                    phone: "",
+                    timezone: "",
                     status: "active",
                     relationship: activeCaregiverSlot == 2 ? user2Relationship : user1Relationship,
                     avatarSymbol: "person.crop.circle.fill",
@@ -2141,6 +2288,9 @@ final class EloraAppState {
         }
         
         if !isWatchPaired {
+            healthSamples = []
+            latestLocation = nil
+            locationHistory = []
             statusBannerMessage = "Koneksi Apple Watch belum tersambung. Masukkan kode dari jam untuk menyambungkan dan mengaktifkan sensor kesehatan otomatis."
         } else if apiConfig.simulateWatchOffline || deviceStatus.connectionState == .offline {
             statusBannerMessage = "Perangkat Watch sedang luring. Menampilkan Lokasi Terakhir Diketahui & data terakhir yang tersimpan di server."
@@ -2154,7 +2304,9 @@ final class EloraAppState {
         if isWatchPaired {
             applyLiveSimulatedVitalsToHealthSamples()
         } else {
-            ensureDefaultHealthSamplesInitialized()
+            healthSamples = []
+            latestLocation = nil
+            locationHistory = []
         }
         
         if !currentUser.locationAuthorized {
@@ -2223,10 +2375,10 @@ final class EloraAppState {
                 }()
                 
                 self.elderlyProfiles = recipients.map { rec in
-                    let recDob = EloraBackendAPIClient.parseDate(rec.birth_date) ?? dob
+                    let recDob = shouldKeepEmpty ? Date() : (EloraBackendAPIClient.parseDate(rec.birth_date) ?? dob)
                     let resolvedGender = (existingProfile?.gender.isEmpty == false) ? existingProfile!.gender : (rec.gender ?? "")
                     let resolvedPhone = (existingProfile?.phone.isEmpty == false) ? existingProfile!.phone : (rec.phone ?? "")
-                    let resolvedTimezone = (existingProfile?.timezone.isEmpty == false) ? existingProfile!.timezone : (rec.timezone ?? "Asia/Jakarta")
+                    let resolvedTimezone = (existingProfile?.timezone.isEmpty == false) ? existingProfile!.timezone : (rec.timezone ?? "")
                     let resolvedRel = (existingProfile?.relationship.isEmpty == false) ? existingProfile!.relationship : (rec.relationship_info?.relationship ?? (activeCaregiverSlot == 2 ? user2Relationship : user1Relationship))
                     return ElderlyProfile(
                         id: existingProfile?.id ?? UUID(),
@@ -2238,7 +2390,7 @@ final class EloraAppState {
                         phone: shouldKeepEmpty ? "" : resolvedPhone,
                         timezone: shouldKeepEmpty ? "" : resolvedTimezone,
                         status: rec.status ?? "active",
-                        relationship: shouldKeepEmpty ? "" : resolvedRel,
+                        relationship: resolvedRel,
                         avatarSymbol: "person.crop.circle.fill",
                         consentGrantedAt: Date(),
                         consentSummary: [
@@ -2271,11 +2423,19 @@ final class EloraAppState {
             
             let recipientId = apiConfig.careRecipientId
             
-            // 3. Fetch Caregiver Relationships (`GET /care-recipients/{id}/caregivers`) & Ensure Dual-Caregiver (User 1 & User 2) Ready
-            if let relations = try? await apiClient.fetchCaregiverRelationships(careRecipientId: recipientId),
-               let firstPrimary = relations.first(where: { $0.is_primary ?? true }) {
-                if activeCaregiverSlot == 1, !firstPrimary.resolvedUserName.isEmpty {
-                    user1Name = firstPrimary.resolvedUserName
+            // 3. Fetch Caregiver Relationships (`GET /care-recipients/{id}/caregivers`)
+            if let relations = try? await apiClient.fetchCaregiverRelationships(careRecipientId: recipientId) {
+                if let firstPrimary = relations.first(where: { $0.is_primary ?? true }) {
+                    if activeCaregiverSlot == 1, !firstPrimary.resolvedUserName.isEmpty {
+                        user1Name = firstPrimary.resolvedUserName
+                    }
+                }
+                if let secondary = relations.first(where: { ($0.is_primary ?? true) == false }),
+                   !secondary.resolvedUserName.isEmpty {
+                    user2Name = secondary.resolvedUserName
+                    if !secondary.relationship.isEmpty {
+                        user2Relationship = secondary.relationship
+                    }
                 }
             }
             ensureDualCaregiverRelationshipsAndSharedWatch(forcePairWatch: false)
@@ -2519,7 +2679,7 @@ final class EloraAppState {
                     )
                 )
             }
-            self.healthSamples = newSamples
+            self.healthSamples = self.isWatchPaired ? newSamples : []
             
             // 6. Fetch Safe Zones (`GET /care-recipients/{id}/safe-zones`)
             if let remoteZones = try? await apiClient.fetchSafeZones(careRecipientId: recipientId) {
@@ -2540,10 +2700,10 @@ final class EloraAppState {
             }
             
             // 7. Fetch Latest Location & History (`GET /care-recipients/{id}/location/latest` & `/location/history`)
-            if currentUser.locationAuthorized {
+            if currentUser.locationAuthorized && self.isWatchPaired {
                 let isOnline = deviceStatus.connectionState == .online && !apiConfig.simulateWatchOffline
                 if let loc = try? await apiClient.fetchLatestLocation(careRecipientId: recipientId) {
-                    let ts = isOnline ? (self.isWatchPaired ? Date() : (EloraBackendAPIClient.parseDate(loc.recorded_at) ?? Date())) : Date().addingTimeInterval(-3600)
+                    let ts = isOnline ? Date() : Date().addingTimeInterval(-3600)
                     let addr = loc.address ?? self.formatCoordinateAddress(lat: loc.latitude, lng: loc.longitude)
                     self.latestLocation = LocationSample(
                         id: UUID(),
@@ -2557,15 +2717,15 @@ final class EloraAppState {
                         timestamp: ts,
                         receivedAt: EloraBackendAPIClient.parseDate(loc.received_at) ?? Date(),
                         isDeviceOnline: isOnline,
-                        source: self.isWatchPaired ? "watch_gps_live" : (loc.source ?? "watch_app"),
+                        source: "watch_gps_live",
                         idempotencyKey: loc.idempotency_key ?? "loc-server"
                     )
-                } else if self.isWatchPaired {
+                } else {
                     self.updateAutomaticWatchLocationOnPaired(pushToServer: false)
                 }
                 
                 if let hist = try? await apiClient.fetchLocationHistory(careRecipientId: recipientId), !hist.isEmpty {
-                    self.locationHistory = hist.map { item in
+                    let mappedHist = hist.map { item in
                         LocationSample(
                             id: UUID(),
                             serverLocationId: item.id,
@@ -2582,6 +2742,11 @@ final class EloraAppState {
                             idempotencyKey: item.idempotency_key ?? "loc-hist"
                         )
                     }
+                    // Hanya ambil per 3 koordinat dan maksimal 5 titik agar Riwayat Kunjungan tidak menampilkan semua koordinat
+                    let sampledHist = mappedHist.enumerated().compactMap { idx, sample in
+                        (idx % 3 == 0) ? sample : nil
+                    }
+                    self.locationHistory = Array((sampledHist.isEmpty ? mappedHist : sampledHist).prefix(5))
                 }
                 
                 // Also sync active journey from GET /care-recipients/{id}/dashboard if available
@@ -2602,6 +2767,9 @@ final class EloraAppState {
                         )
                     }
                 }
+            } else {
+                self.latestLocation = nil
+                self.locationHistory = []
             }
             
             // 8. Fetch Medications & Intakes (`GET /care-recipients/{id}/medications` & `/medication-history`)
@@ -2727,20 +2895,20 @@ final class EloraAppState {
                     careRecipientId: profile.care_recipient_id ?? recipientId,
                     fullName: elderly?.fullName ?? emergencySummary?.full_name ?? "",
                     dateOfBirth: elderly?.dateOfBirth ?? EloraBackendAPIClient.parseDate(emergencySummary?.birth_date) ?? Date(),
-                    bloodType: shouldKeepEmpty ? "" : (self.medicalID.bloodType.isEmpty ? (profile.blood_type ?? "") : self.medicalID.bloodType),
-                    medicalConditions: shouldKeepEmpty ? [] : conditionsList,
-                    allergies: shouldKeepEmpty ? [] : allergiesList,
-                    conditionItems: shouldKeepEmpty ? [] : self.medicalID.conditionItems,
-                    allergyItems: shouldKeepEmpty ? [] : self.medicalID.allergyItems,
-                    backupContacts: shouldKeepEmpty ? [] : self.medicalID.backupContacts,
+                    bloodType: shouldKeepEmpty ? self.medicalID.bloodType : (self.medicalID.bloodType.isEmpty ? (profile.blood_type ?? "") : self.medicalID.bloodType),
+                    medicalConditions: shouldKeepEmpty ? self.medicalID.conditionItems.map(\.formattedSummary) : conditionsList,
+                    allergies: shouldKeepEmpty ? self.medicalID.allergyItems.map(\.formattedSummary) : allergiesList,
+                    conditionItems: self.medicalID.conditionItems,
+                    allergyItems: self.medicalID.allergyItems,
+                    backupContacts: self.medicalID.backupContacts,
                     routineMedications: medsList,
                     emergencyContacts: contactsList,
-                    preferredHospital: shouldKeepEmpty ? "" : (self.medicalID.preferredHospital.isEmpty ? (profile.preferred_hospital ?? "") : self.medicalID.preferredHospital),
-                    preferredHospitalPhone: shouldKeepEmpty ? "" : self.medicalID.preferredHospitalPhone,
-                    preferredHospitalAddress: shouldKeepEmpty ? "" : self.medicalID.preferredHospitalAddress,
-                    criticalNotes: shouldKeepEmpty ? "" : (self.medicalID.criticalNotes.isEmpty ? (profile.emergency_notes ?? "") : self.medicalID.criticalNotes),
-                    primaryDoctorName: shouldKeepEmpty ? "" : self.medicalID.primaryDoctorName,
-                    insuranceOrBPJSNumber: shouldKeepEmpty ? "" : self.medicalID.insuranceOrBPJSNumber,
+                    preferredHospital: shouldKeepEmpty ? self.medicalID.preferredHospital : (self.medicalID.preferredHospital.isEmpty ? (profile.preferred_hospital ?? "") : self.medicalID.preferredHospital),
+                    preferredHospitalPhone: self.medicalID.preferredHospitalPhone,
+                    preferredHospitalAddress: self.medicalID.preferredHospitalAddress,
+                    criticalNotes: shouldKeepEmpty ? self.medicalID.criticalNotes : (self.medicalID.criticalNotes.isEmpty ? (profile.emergency_notes ?? "") : self.medicalID.criticalNotes),
+                    primaryDoctorName: self.medicalID.primaryDoctorName,
+                    insuranceOrBPJSNumber: self.medicalID.insuranceOrBPJSNumber,
                     lastUpdated: EloraBackendAPIClient.parseDate(profile.updated_at) ?? Date(),
                     emergencyAuditLogs: self.medicalID.emergencyAuditLogs
                 )
@@ -3023,6 +3191,14 @@ final class EloraAppState {
     // MARK: - Simulasi Lokasi Berjalan Live ("Seolah Lagi Jalan")
     
     func startSimulatedWalkingMovement() {
+        guard isWatchPaired else {
+            showFeedback(
+                type: .warning,
+                title: "Apple Watch Belum Tersambung",
+                message: "Sambungkan kode Apple Watch terlebih dahulu untuk mengaktifkan pergerakan lokasi GPS jam lansia."
+            )
+            return
+        }
         guard !isWalkingSimulationActive else { return }
         isWalkingSimulationActive = true
         applyHealthSimulationPreset(.morningWalk, triggerAlertIfNeeded: false)
@@ -3033,7 +3209,7 @@ final class EloraAppState {
         walkingSimulationTask?.cancel()
         walkingSimulationTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                guard let self, self.isWalkingSimulationActive else { break }
+                guard let self, self.isWalkingSimulationActive, self.isWatchPaired else { break }
                 self.stepSimulatedWalkingLocation()
                 try? await Task.sleep(nanoseconds: 2_400_000_000) // Advance waypoint every 2.4 seconds
             }
@@ -3047,6 +3223,14 @@ final class EloraAppState {
     }
     
     func stepSimulatedWalkingLocation() {
+        guard isWatchPaired else {
+            showFeedback(
+                type: .warning,
+                title: "Apple Watch Belum Tersambung",
+                message: "Sambungkan kode Apple Watch terlebih dahulu untuk melihat pergerakan lokasi GPS."
+            )
+            return
+        }
         guard !simulatedWalkingRoute.isEmpty else { return }
         let waypoint = simulatedWalkingRoute[currentWalkingWaypointIndex % simulatedWalkingRoute.count]
         currentWalkingWaypointIndex = (currentWalkingWaypointIndex + 1) % simulatedWalkingRoute.count
@@ -3055,11 +3239,16 @@ final class EloraAppState {
         liveSimulatedHeartRate = clamp(liveSimulatedHeartRate + Int.random(in: -2...3), min: 92, max: 106)
         applyLiveSimulatedVitalsToHealthSamples()
         
+        locationHistorySamplingStepCount += 1
+        // Hanya rekam ke Riwayat Kunjungan per 3 titik koordinat agar tidak menampilkan semua koordinat langkah demi langkah
+        let shouldRecordVisit = (locationHistorySamplingStepCount == 1) || (locationHistorySamplingStepCount % 3 == 0)
+        
         simulateLocationPreset(
             name: "Langkah #\(waypoint.stepNumber): \(waypoint.name) (\(waypoint.distanceFromHomeMeters)m dari Rumah)",
             latitude: waypoint.latitude,
             longitude: waypoint.longitude,
-            isOutsideSafeZone: waypoint.isOutsideSafeZone
+            isOutsideSafeZone: waypoint.isOutsideSafeZone,
+            recordInHistory: shouldRecordVisit
         )
     }
     
@@ -3254,7 +3443,6 @@ final class EloraAppState {
     func buildEscalationChain(activeIndex: Int) -> [EscalationStep] {
         let now = Date()
         let resolvedUser1 = user1Name.isEmpty ? "Budi Santoso" : user1Name
-        let resolvedUser2 = user2Name.isEmpty ? "Siti Rahma" : user2Name
         let watchTag = isWatchPaired ? " • Tersambung Watch" : ""
         
         var steps: [EscalationStep] = [
@@ -3270,21 +3458,26 @@ final class EloraAppState {
                 pushDeliveryFailed: false,
                 retryCount: 0,
                 isCurrentTier: activeIndex == 0
-            ),
-            EscalationStep(
-                id: UUID(),
-                tierOrder: 2,
-                role: .secondary,
-                contactName: "\(resolvedUser2) (Pendamping Keluarga\(watchTag))",
-                contactPhone: user2Phone,
-                channel: "push",
-                status: activeIndex == 1 ? "sent" : (activeIndex > 1 ? "timeout" : "queued"),
-                notifiedAt: activeIndex >= 1 ? now : nil,
-                pushDeliveryFailed: false,
-                retryCount: 0,
-                isCurrentTier: activeIndex == 1
             )
         ]
+        
+        if hasConnectedSecondCaregiver {
+            steps.append(
+                EscalationStep(
+                    id: UUID(),
+                    tierOrder: 2,
+                    role: .secondary,
+                    contactName: "\(user2Name) (Pendamping Keluarga\(watchTag))",
+                    contactPhone: user2Phone,
+                    channel: "push",
+                    status: activeIndex == 1 ? "sent" : (activeIndex > 1 ? "timeout" : "queued"),
+                    notifiedAt: activeIndex >= 1 ? now : nil,
+                    pushDeliveryFailed: false,
+                    retryCount: 0,
+                    isCurrentTier: activeIndex == 1
+                )
+            )
+        }
         
         // Tier 3: Kontak Cadangan Lokal / Tetangga Terpercaya
         let neighborContacts = medicalID.backupContacts.filter { $0.category == .neighbor && $0.isActive }
@@ -3689,15 +3882,16 @@ final class EloraAppState {
         
         let contact = emergencyEvents[idx].escalationChain[nextTier].contactName
         let resolvedUser1 = user1Name.isEmpty ? "Budi Santoso" : user1Name
-        let resolvedUser2 = user2Name.isEmpty ? "Siti Rahma" : user2Name
+        let resolvedUser2 = user2Name.isEmpty ? "Pendamping Keluarga" : user2Name
+        let isEscalatingToSecondCaregiver = (nextTier == 1 && hasConnectedSecondCaregiver)
         
-        if nextTier == 1 {
+        if isEscalatingToSecondCaregiver {
             // When primary caregiver cannot respond or does not respond, escalate notification to secondary family caregiver on their own account (do NOT swap the logged-in account)
             let elderlyTitle = currentElderly?.fullName ?? "Lansia"
             if currentUser.notificationAuthorized {
                 EloraNotificationAndHapticService.shared.scheduleImmediatePushNotification(
                     title: "DARURAT DIALIHKAN KE \(resolvedUser2.uppercased())",
-                    body: "\(resolvedUser1) tidak bisa merespons. \(resolvedUser2) (Pendamping Keluarga) kini siap menangani darurat \(elderlyTitle) (Tersambung Apple Watch).",
+                    body: "\(resolvedUser1) tidak bisa merespons. \(resolvedUser2) (Pendamping Keluarga) kini siap menangani darurat \(elderlyTitle).",
                     category: "ESCALATION_USER2",
                     isUrgent: true,
                     deduplicationKey: "esc-user2-\(eventId.uuidString)"
@@ -3706,7 +3900,7 @@ final class EloraAppState {
             showFeedback(
                 type: .warning,
                 title: "Dialihkan ke \(resolvedUser2)!",
-                message: "\(resolvedUser1) belum merespons. Darurat dialihkan ke \(resolvedUser2) (Pendamping Keluarga) yang sudah tersambung ke Apple Watch."
+                message: "\(resolvedUser1) belum merespons. Darurat dialihkan ke \(resolvedUser2) (Pendamping Keluarga)."
             )
         } else {
             showFeedback(
@@ -3719,11 +3913,11 @@ final class EloraAppState {
         notifications.insert(
             AppNotificationItem(
                 id: UUID(),
-                title: nextTier == 1
+                title: isEscalatingToSecondCaregiver
                     ? "Pendamping Utama Tidak Merespons → Dialihkan ke \(resolvedUser2)"
                     : "Eskalasi Otomatis ke Urutan #\(nextTier + 1)",
-                body: nextTier == 1
-                    ? "\(resolvedUser1) tidak bisa atau belum merespons. Peringatan darurat langsung diterima oleh \(resolvedUser2) (Pendamping Keluarga • Tersambung ke Apple Watch) dan siap ditangani."
+                body: isEscalatingToSecondCaregiver
+                    ? "\(resolvedUser1) tidak bisa atau belum merespons. Peringatan darurat langsung diterima oleh \(resolvedUser2) (Pendamping Keluarga) dan siap ditangani."
                     : "Belum ada konfirmasi dalam batas waktu. Notifikasi darurat dialihkan ke \(contact).",
                 category: "ESCALATION",
                 priority: "high",

@@ -375,7 +375,7 @@ struct FamilyDashboardView: View {
                         Image(systemName: "slider.horizontal.below.square.and.square.filled")
                             .font(.title2)
                             .foregroundStyle(EloraTheme.primary)
-                        Text("Pusat Simulasi")
+                        Text("Pengaturan")
                             .font(.subheadline.bold())
                             .foregroundStyle(.primary)
                             .lineLimit(1)
@@ -424,7 +424,7 @@ struct FamilyDashboardView: View {
                 }
             }
             
-            if let loc = appState.latestLocation {
+            if appState.isWatchPaired, let loc = appState.latestLocation {
                 Text(loc.addressName)
                     .font(.body.weight(.medium))
                     .lineSpacing(2)
@@ -440,7 +440,11 @@ struct FamilyDashboardView: View {
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Text("Lokasi belum tersedia. Pastikan izin lokasi aktif.")
+                Text(
+                    appState.isWatchPaired
+                    ? "Lokasi belum tersedia. Pastikan izin lokasi aktif."
+                    : "Belum ada data lokasi karena Apple Watch belum terhubung."
+                )
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -512,56 +516,74 @@ struct FamilyDashboardView: View {
                 .fixedSize(horizontal: true, vertical: false)
             }
             
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
-                ForEach(prioritizedSamples) { sample in
-                    Button {
-                        selectedHealthDetail = sample
-                    } label: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Image(systemName: sample.metric.icon)
-                                    .foregroundStyle(sample.isAnomaly ? .red : EloraTheme.primary)
-                                Spacer()
-                                if sample.isAnomaly {
-                                    Circle()
-                                        .fill(Color.red)
-                                        .frame(width: 8, height: 8)
-                                } else if appState.isWatchPaired {
-                                    Circle()
-                                        .fill(Color.green.opacity(0.75))
-                                        .frame(width: 6, height: 6)
+            if !appState.isWatchPaired || prioritizedSamples.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "applewatch.slash")
+                        .font(.system(size: 32))
+                        .foregroundStyle(EloraTheme.primary)
+                    Text("Data Kesehatan Belum Tersedia")
+                        .font(.subheadline.bold())
+                    Text("Apple Watch belum terhubung atau koneksi telah diputuskan. Sambungkan kode dari layar Apple Watch untuk menampilkan sensor kesehatan lansia.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity)
+                .background(EloraTheme.primarySoft.opacity(0.45))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                    ForEach(prioritizedSamples) { sample in
+                        Button {
+                            selectedHealthDetail = sample
+                        } label: {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Image(systemName: sample.metric.icon)
+                                        .foregroundStyle(sample.isAnomaly ? .red : EloraTheme.primary)
+                                    Spacer()
+                                    if sample.isAnomaly {
+                                        Circle()
+                                            .fill(Color.red)
+                                            .frame(width: 8, height: 8)
+                                    } else if appState.isWatchPaired {
+                                        Circle()
+                                            .fill(Color.green.opacity(0.75))
+                                            .frame(width: 6, height: 6)
+                                    }
                                 }
-                            }
-                            
-                            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                Text(sample.formattedValue)
-                                    .font(.title3.bold())
-                                    .foregroundStyle(sample.isAnomaly ? .red : .primary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.68)
-                                    .contentTransition(.numericText())
-                                if sample.numericValue != nil && sample.metric != .fallDetection && sample.metric != .stressLevel {
-                                    Text(sample.metric.unit)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    Text(sample.formattedValue)
+                                        .font(.title3.bold())
+                                        .foregroundStyle(sample.isAnomaly ? .red : .primary)
                                         .lineLimit(1)
-                                        .minimumScaleFactor(0.75)
+                                        .minimumScaleFactor(0.68)
+                                        .contentTransition(.numericText())
+                                    if sample.numericValue != nil && sample.metric != .fallDetection && sample.metric != .stressLevel {
+                                        Text(sample.metric.unit)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
+                                    }
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                
+                                Text(sample.metric.rawValue)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.78)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            
-                            Text(sample.metric.rawValue)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.78)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, minHeight: 106, maxHeight: 106, alignment: .leading)
+                            .background(sample.isAnomaly ? Color.red.opacity(0.1) : EloraTheme.primarySoft.opacity(0.6))
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, minHeight: 106, maxHeight: 106, alignment: .leading)
-                        .background(sample.isAnomaly ? Color.red.opacity(0.1) : EloraTheme.primarySoft.opacity(0.6))
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -798,9 +820,7 @@ struct DeviceStatusDetailSheet: View {
                         }
                     }
                 } else {
-                    WatchPairingLiveCodeSection(appState: appState) { generatedCode in
-                        codeInput = generatedCode
-                    }
+                    WatchPairingLiveCodeSection(appState: appState)
                     
                     Section("Masukkan Kode di HP") {
                         TextField("Masukkan 6 digit kode jam", text: $codeInput)
@@ -861,44 +881,54 @@ struct DeviceStatusDetailSheet: View {
 
 private struct WatchPairingLiveCodeSection: View {
     @Bindable var appState: EloraAppState
-    let onFillCode: (String) -> Void
+    @State private var showingWatchPreview = false
     
     var body: some View {
-        Section("Kode Aktif di Layar Apple Watch") {
+        Section("Petunjuk Penyambungan Apple Watch") {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Label("Kode Acak di Apple Watch", systemImage: "applewatch.radiowaves.left.and.right")
-                        .font(.caption.bold())
+                HStack(spacing: 10) {
+                    Image(systemName: "applewatch.radiowaves.left.and.right")
+                        .font(.title3)
                         .foregroundStyle(EloraTheme.primary)
-                    Spacer()
-                    Button("Acak Kode") {
-                        appState.regenerateWatchPairingCode()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Kode 6 Digit Hanya Muncul di Layar Jam")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.primary)
+                        Text("Buka aplikasi ELORA pada Apple Watch lansia untuk melihat 6 digit kode penyambungan, lalu masukkan kode tersebut di bawah.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .font(.caption.bold())
                 }
                 
-                Text(appState.currentWatchPairingCode)
-                    .font(.system(size: 28, weight: .black, design: .monospaced))
-                    .tracking(4)
-                    .foregroundStyle(EloraTheme.primary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(EloraTheme.primarySoft)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                
-                HStack {
-                    Text("Kode berubah otomatis dalam \(appState.watchPairingCodeCountdown) detik")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Isi Kode Ini") {
-                        onFillCode(appState.currentWatchPairingCode)
-                    }
-                    .font(.caption2.bold())
-                    .foregroundStyle(EloraTheme.primary)
+                Button {
+                    showingWatchPreview = true
+                } label: {
+                    Label("Lihat Layar Apple Watch", systemImage: "applewatch")
+                        .font(.caption.bold())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(EloraTheme.primarySoft)
+                        .foregroundStyle(EloraTheme.primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
+                .buttonStyle(.plain)
             }
             .padding(.vertical, 4)
+            .sheet(isPresented: $showingWatchPreview) {
+                NavigationStack {
+                    EloraWatchSimulatorView(appState: appState)
+                        .navigationTitle("Layar Apple Watch")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Tutup") {
+                                    showingWatchPreview = false
+                                }
+                                .bold()
+                            }
+                        }
+                }
+            }
         }
     }
 }

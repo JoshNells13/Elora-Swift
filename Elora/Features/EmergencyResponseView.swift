@@ -259,28 +259,32 @@ struct EmergencyResponseView: View {
     
     private var dualCaregiverWatchReadinessCard: some View {
         let u1Name = appState.user1Name.isEmpty ? "Budi Santoso" : appState.user1Name
-        let u2Name = appState.user2Name.isEmpty ? "Siti Rahma" : appState.user2Name
-        let elderlyTitle = appState.currentElderly?.fullName ?? "Lansia"
+        let u2Name = appState.user2Name
+        let watchStatusText = appState.isWatchPaired ? "Watch Aktif" : "Watch Terputus"
         
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("Siaga Pendamping Keluarga (Tersambung Apple Watch)", systemImage: "person.2.wave.2.fill")
+                Label("Siaga Pendamping Keluarga", systemImage: "person.2.wave.2.fill")
                     .font(.subheadline.bold())
                     .foregroundStyle(EloraTheme.primary)
                 Spacer()
                 HStack(spacing: 4) {
-                    Image(systemName: "applewatch.radiowaves.left.and.right")
-                    Text("Tersambung")
+                    Image(systemName: appState.isWatchPaired ? "applewatch.radiowaves.left.and.right" : "applewatch.slash")
+                    Text(appState.isWatchPaired ? "Tersambung" : "Belum Tersambung")
                 }
                 .font(.caption2.bold())
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color.green.opacity(0.14))
-                .foregroundStyle(.green)
+                .background((appState.isWatchPaired ? Color.green : Color.orange).opacity(0.14))
+                .foregroundStyle(appState.isWatchPaired ? .green : .orange)
                 .clipShape(Capsule())
             }
             
-            Text("Jika pendamping utama tidak merespons, panggilan darurat otomatis dialihkan ke pendamping keluarga.")
+            Text(
+                appState.hasConnectedSecondCaregiver
+                ? "Jika pendamping utama tidak merespons, panggilan darurat otomatis dialihkan ke pendamping keluarga."
+                : "Belum ada pendamping keluarga lain yang terhubung. Bagikan kode undangan keluarga di menu Profil untuk menambahkan pendamping siaga."
+            )
                 .font(.caption)
                 .foregroundStyle(.secondary)
             
@@ -291,7 +295,7 @@ struct EmergencyResponseView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Urutan #1 • Utama")
                             .font(.caption.bold())
-                        Text("\(u1Name) • Watch Aktif")
+                        Text("\(u1Name) • \(watchStatusText)")
                             .font(.caption2)
                             .lineLimit(1)
                     }
@@ -303,23 +307,43 @@ struct EmergencyResponseView: View {
                 .foregroundStyle(EloraTheme.primary)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 
-                HStack(spacing: 8) {
-                    Image(systemName: "person.crop.circle.badge.checkmark")
-                        .font(.subheadline.bold())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Urutan #2 • Siaga")
-                            .font(.caption.bold())
-                        Text("\(u2Name) • Watch Aktif")
-                            .font(.caption2)
-                            .lineLimit(1)
+                if appState.hasConnectedSecondCaregiver {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.crop.circle.badge.checkmark")
+                            .font(.subheadline.bold())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Urutan #2 • Siaga")
+                                .font(.caption.bold())
+                            Text("\(u2Name) • \(watchStatusText)")
+                                .font(.caption2)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .padding(10)
+                    .frame(maxWidth: .infinity)
+                    .background(EloraTheme.primarySoft.opacity(0.65))
+                    .foregroundStyle(EloraTheme.primary)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                } else {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.badge.plus")
+                            .font(.subheadline.bold())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Urutan #2 • Kosong")
+                                .font(.caption.bold())
+                            Text("Belum ada keluarga")
+                                .font(.caption2)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.secondary.opacity(0.1))
+                    .foregroundStyle(.secondary)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity)
-                .background(EloraTheme.primarySoft.opacity(0.65))
-                .foregroundStyle(EloraTheme.primary)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
         .eloraCard()
@@ -522,7 +546,7 @@ struct EmergencyResponseView: View {
             
             if event.state != .resolved {
                 let u1Name = appState.user1Name.isEmpty ? "Pendamping Utama" : appState.user1Name
-                let u2Name = appState.user2Name.isEmpty ? "Pendamping Keluarga" : appState.user2Name
+                let u2Name = appState.hasConnectedSecondCaregiver ? appState.user2Name : "Kontak Cadangan"
                 
                 VStack(spacing: 10) {
                     if event.state == .open {
@@ -551,11 +575,11 @@ struct EmergencyResponseView: View {
                                 )
                             }
                             .buttonStyle(.plain)
-                        } else if event.currentEscalationIndex == 1 {
+                        } else if event.currentEscalationIndex == 1 && appState.hasConnectedSecondCaregiver {
                             HStack(spacing: 8) {
                                 Image(systemName: "bell.and.waves.left.and.right.fill")
                                     .foregroundStyle(.orange)
-                                Text("\(u1Name) tidak merespons. Kini \(u2Name) (Pendamping Keluarga • Tersambung Watch) Siap Menangani!")
+                                Text("\(u1Name) tidak merespons. Kini \(u2Name) (Pendamping Keluarga) Siap Menangani!")
                                     .font(.caption.bold())
                                     .foregroundStyle(.primary)
                                     .fixedSize(horizontal: false, vertical: true)

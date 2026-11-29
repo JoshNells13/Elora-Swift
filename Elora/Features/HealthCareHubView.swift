@@ -341,8 +341,25 @@ struct HealthCareHubView: View {
         VStack(spacing: 18) {
             watchConnectionStatusCard
             
-            ForEach(appState.healthSamples) { sample in
-                healthSampleDetailCard(sample)
+            if !appState.isWatchPaired || appState.healthSamples.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "applewatch.slash")
+                        .font(.system(size: 38))
+                        .foregroundStyle(EloraTheme.primary)
+                    Text("Belum Ada Data Kesehatan dari Apple Watch")
+                        .font(.headline)
+                    Text("Koneksi Apple Watch belum tersambung atau telah diputuskan. Sambungkan kode 6 angka dari layar Apple Watch lansia untuk mulai menerima data detak jantung, SpO2, deteksi jatuh, dan tanda vital.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity)
+                .eloraCard()
+            } else {
+                ForEach(appState.healthSamples) { sample in
+                    healthSampleDetailCard(sample)
+                }
             }
         }
     }
@@ -898,6 +915,17 @@ struct HealthCareHubView: View {
                     .font(.subheadline)
                 let nickVal = appState.currentElderly?.nickname ?? ""
                 LabeledContent("Nama Panggilan", value: nickVal.isEmpty ? "Belum diisi" : nickVal)
+                    .font(.subheadline)
+                let relVal = appState.currentElderly?.relationship ?? ""
+                LabeledContent("Hubungan", value: relVal.isEmpty ? "Belum diisi" : relVal)
+                    .font(.subheadline)
+                let genderVal: String = {
+                    let g = (appState.currentElderly?.gender ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if g.isEmpty { return "Belum diisi" }
+                    if g == "female" || g == "perempuan" { return "Perempuan" }
+                    return "Laki-laki"
+                }()
+                LabeledContent("Jenis Kelamin", value: genderVal)
                     .font(.subheadline)
                 LabeledContent("Tanggal Lahir", value: appState.keepElderlyProfileFieldsEmptyUntilEdited ? "Belum diisi" : (appState.currentElderly?.dateOfBirth ?? appState.medicalID.dateOfBirth).formatted(date: .abbreviated, time: .omitted))
                     .font(.subheadline)
@@ -1565,6 +1593,7 @@ struct HealthCareHubView: View {
                     TextField("Nama Panggilan", text: $editElderlyNickname)
                     DatePicker("Tanggal Lahir", selection: $editElderlyBirthDate, displayedComponents: [.date])
                     Picker("Jenis Kelamin", selection: $editElderlyGender) {
+                        Text("Belum Diisi").tag("")
                         Text("Laki-laki").tag("male")
                         Text("Perempuan").tag("female")
                     }
@@ -1577,6 +1606,7 @@ struct HealthCareHubView: View {
                 
                 Section("Golongan Darah & Rumah Sakit Rujukan Biasa") {
                     Picker("Golongan Darah", selection: $editBloodType) {
+                        Text("Belum Diisi").tag("")
                         ForEach(["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"], id: \.self) { bt in
                             Text(bt).tag(bt)
                         }
@@ -1763,10 +1793,17 @@ struct HealthCareHubView: View {
         editElderlyFullName = elderly?.fullName ?? appState.medicalID.fullName
         editElderlyNickname = elderly?.nickname ?? ""
         editElderlyBirthDate = elderly?.dateOfBirth ?? appState.medicalID.dateOfBirth
-        editElderlyGender = elderly?.gender ?? "male"
+        let g = (elderly?.gender ?? "").lowercased()
+        if g == "laki-laki" || g == "male" {
+            editElderlyGender = "male"
+        } else if g == "perempuan" || g == "female" {
+            editElderlyGender = "female"
+        } else {
+            editElderlyGender = ""
+        }
         editElderlyPhone = elderly?.phone ?? ""
-        editElderlyRelationship = elderly?.relationship ?? "Keluarga"
-        editBloodType = appState.medicalID.bloodType == "-" ? "O+" : appState.medicalID.bloodType
+        editElderlyRelationship = elderly?.relationship ?? ""
+        editBloodType = appState.medicalID.bloodType == "-" ? "" : appState.medicalID.bloodType
         editPreferredHospital = appState.medicalID.preferredHospital == "-" ? "" : appState.medicalID.preferredHospital
         editPreferredHospitalPhone = appState.medicalID.preferredHospitalPhone
         editPreferredHospitalAddress = appState.medicalID.preferredHospitalAddress
@@ -1801,14 +1838,14 @@ struct HealthCareHubView: View {
         let finalHosp = editPreferredHospital.trimmingCharacters(in: .whitespacesAndNewlines)
         appState.updateElderlyProfile(
             fullName: finalName,
-            nickname: editElderlyNickname.isEmpty ? (finalName.components(separatedBy: " ").first ?? finalName) : editElderlyNickname,
+            nickname: editElderlyNickname.trimmingCharacters(in: .whitespacesAndNewlines),
             dateOfBirth: editElderlyBirthDate,
             gender: editElderlyGender,
             phone: trimmedPhone,
             relationship: editElderlyRelationship,
-            timezone: appState.currentElderly?.timezone ?? "Asia/Jakarta",
+            timezone: appState.currentElderly?.timezone ?? "",
             bloodType: editBloodType,
-            preferredHospital: finalHosp.isEmpty ? "RS Rujukan Keluarga" : finalHosp,
+            preferredHospital: finalHosp,
             preferredHospitalPhone: trimmedHospPhone,
             preferredHospitalAddress: editPreferredHospitalAddress,
             criticalNotes: editCriticalNotes,

@@ -105,7 +105,7 @@ struct LocationAndSafeJourneyView: View {
     private var walkingSimulationCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("Simulasi Lokasi Seolah Lagi Jalan", systemImage: "figure.walk.motion")
+                Label("Ayo Jalan", systemImage: "figure.walk.motion")
                     .font(.headline)
                     .foregroundStyle(EloraTheme.primary)
                 Spacer()
@@ -118,7 +118,7 @@ struct LocationAndSafeJourneyView: View {
                     .clipShape(Capsule())
             }
             
-            Text("Simulasikan pergerakan GPS lansia berjalan kaki langkah demi langkah dari rumah, melewati taman, hingga keluar batas Area Aman.")
+            Text("Pergerakan GPS lansia berjalan kaki langkah demi langkah dari rumah, melewati taman, hingga keluar batas Area Aman.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             
@@ -167,12 +167,12 @@ struct LocationAndSafeJourneyView: View {
                     .font(.headline)
                     .foregroundStyle(EloraTheme.primary)
                 Spacer()
-                if let loc = appState.latestLocation {
+                if appState.isWatchPaired, let loc = appState.latestLocation {
                     FreshnessBadge(freshness: loc.freshness)
                 }
             }
             
-            if let loc = appState.latestLocation {
+            if appState.isWatchPaired, let loc = appState.latestLocation {
                 Text(loc.addressName)
                     .font(.body.weight(.semibold))
                 
@@ -184,36 +184,44 @@ struct LocationAndSafeJourneyView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             } else {
-                Text("Lokasi belum tersedia.")
+                Text(
+                    appState.isWatchPaired
+                    ? "Lokasi belum tersedia."
+                    : "Apple Watch belum terhubung. Sambungkan kode Apple Watch untuk menampilkan titik lokasi terkini lansia."
+                )
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             
-            Button {
-                appState.requestCurrentDeviceLocation(centerSafeZoneHere: true)
-                if let loc = appState.latestLocation {
-                    cameraPosition = .region(
-                        MKCoordinateRegion(
-                            center: loc.coordinate,
-                            span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)
+            if appState.isWatchPaired {
+                Button {
+                    appState.requestCurrentDeviceLocation(centerSafeZoneHere: true)
+                    if let loc = appState.latestLocation {
+                        cameraPosition = .region(
+                            MKCoordinateRegion(
+                                center: loc.coordinate,
+                                span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)
+                            )
                         )
-                    )
+                    }
+                } label: {
+                    Label("Atur ke Lokasi Saat Ini (GPS Perangkat)", systemImage: "location.viewfinder")
+                        .font(.caption.bold())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(EloraTheme.primarySoft)
+                        .foregroundStyle(EloraTheme.primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-            } label: {
-                Label("Atur ke Lokasi Saat Ini (GPS Perangkat)", systemImage: "location.viewfinder")
-                    .font(.caption.bold())
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(EloraTheme.primarySoft)
-                    .foregroundStyle(EloraTheme.primary)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .buttonStyle(.plain)
+                .padding(.top, 4)
             }
-            .buttonStyle(.plain)
-            .padding(.top, 4)
         }
         .eloraCard()
         .onAppear {
-            appState.requestCurrentDeviceLocation()
+            if appState.isWatchPaired {
+                appState.requestCurrentDeviceLocation()
+            }
         }
         .onChange(of: appState.latestLocation) { _, newLoc in
             if let newLoc {
@@ -326,26 +334,49 @@ struct LocationAndSafeJourneyView: View {
     }
     
     private var locationHistoryCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("Riwayat Kunjungan", systemImage: "clock.arrow.circlepath")
-                .font(.headline)
-                .foregroundStyle(EloraTheme.primary)
+        let sampledHistory = Array(appState.locationHistory.prefix(5))
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Riwayat Kunjungan", systemImage: "clock.arrow.circlepath")
+                    .font(.headline)
+                    .foregroundStyle(EloraTheme.primary)
+                Spacer()
+                if appState.isWatchPaired && !sampledHistory.isEmpty {
+                    Text("\(sampledHistory.count) Titik Terpilih")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(EloraTheme.primarySoft)
+                        .foregroundStyle(EloraTheme.primary)
+                        .clipShape(Capsule())
+                }
+            }
             
-            ForEach(appState.locationHistory) { item in
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(item.addressName)
-                            .font(.subheadline.weight(.medium))
-                        Text(item.timestamp.formatted(date: .abbreviated, time: .shortened))
-                            .font(.caption)
+            if !appState.isWatchPaired || sampledHistory.isEmpty {
+                Text(
+                    appState.isWatchPaired
+                    ? "Belum ada riwayat kunjungan tercatat."
+                    : "Riwayat kunjungan kosong karena Apple Watch belum terhubung."
+                )
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(sampledHistory) { item in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.addressName)
+                                .font(.subheadline.weight(.medium))
+                            Text(item.timestamp.formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("±\(Int(item.accuracyMeters))m")
+                            .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                    Spacer()
-                    Text("±\(Int(item.accuracyMeters))m")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
                 }
-                .padding(.vertical, 4)
             }
         }
         .eloraCard()

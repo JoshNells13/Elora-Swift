@@ -189,9 +189,9 @@ struct AccountAndBackendSettingsView: View {
     
     private var caregiverProfileCard: some View {
         let u1Name = appState.user1Name.isEmpty ? "Budi Santoso" : appState.user1Name
-        let u2Name = appState.user2Name.isEmpty ? "Siti Rahma" : appState.user2Name
+        let u2Name = appState.user2Name
         let resolvedName = appState.currentUser.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? (appState.activeCaregiverSlot == 2 ? u2Name : u1Name)
+            ? (appState.activeCaregiverSlot == 2 && !u2Name.isEmpty ? u2Name : u1Name)
             : appState.currentUser.fullName
         let resolvedEmail = appState.currentUser.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? (appState.activeCaregiverSlot == 2 ? appState.user2Email : appState.user1Email)
@@ -311,56 +311,77 @@ struct AccountAndBackendSettingsView: View {
             .background(EloraTheme.primarySoft.opacity(0.55))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             
-            // Keluarga Terhubung & Tersambung Watch
+            // Keluarga Terhubung
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label("Keluarga Terhubung", systemImage: "person.2.wave.2.fill")
                         .font(.subheadline.bold())
                         .foregroundStyle(EloraTheme.primary)
                     Spacer()
-                    HStack(spacing: 4) {
-                        Image(systemName: "applewatch.radiowaves.left.and.right")
-                        Text(appState.isWatchPaired ? "Watch Aktif" : "Siap")
-                    }
-                    .font(.caption2.bold())
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(appState.isWatchPaired ? Color.green.opacity(0.14) : Color.orange.opacity(0.14))
-                    .foregroundStyle(appState.isWatchPaired ? .green : .orange)
-                    .clipShape(Capsule())
+                    Text(appState.hasConnectedSecondCaregiver ? "1 Keluarga Terhubung" : "Belum Ada")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(appState.hasConnectedSecondCaregiver ? Color.green.opacity(0.14) : Color.secondary.opacity(0.14))
+                        .foregroundStyle(appState.hasConnectedSecondCaregiver ? .green : .secondary)
+                        .clipShape(Capsule())
                 }
                 
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Urutan #1 • Utama")
-                            .font(.caption2.bold())
-                            .foregroundStyle(EloraTheme.primary)
-                        Text(u1Name)
-                            .font(.subheadline.bold())
-                            .lineLimit(1)
-                        Text("Tersambung Watch")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                if appState.hasConnectedSecondCaregiver {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Urutan #1 • Utama")
+                                .font(.caption2.bold())
+                                .foregroundStyle(EloraTheme.primary)
+                            Text(u1Name)
+                                .font(.subheadline.bold())
+                                .lineLimit(1)
+                            Text(appState.isWatchPaired ? "Tersambung Watch" : "Pendamping Utama")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(EloraTheme.cardBorder, lineWidth: 1)
+                        )
+                        
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Urutan #2 • Siaga")
+                                .font(.caption2.bold())
+                                .foregroundStyle(EloraTheme.primary)
+                            Text(u2Name)
+                                .font(.subheadline.bold())
+                                .lineLimit(1)
+                            Text(appState.isWatchPaired ? "Tersambung Watch" : "Pendamping Keluarga")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(EloraTheme.cardBorder, lineWidth: 1)
+                        )
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(EloraTheme.cardBorder, lineWidth: 1)
-                    )
-                    
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Urutan #2 • Siaga")
-                            .font(.caption2.bold())
+                } else {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.badge.plus")
+                            .font(.title3)
                             .foregroundStyle(EloraTheme.primary)
-                        Text(u2Name)
-                            .font(.subheadline.bold())
-                            .lineLimit(1)
-                        Text("Tersambung Watch")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Belum Ada Keluarga Terhubung")
+                                .font(.caption.bold())
+                                .foregroundStyle(.primary)
+                            Text("Bagikan kode undangan keluarga di atas agar anggota keluarga lain dapat bergabung mendampingi lansia.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
@@ -442,7 +463,7 @@ struct AccountAndBackendSettingsView: View {
             if g == "female" || g == "perempuan" { return "Perempuan" }
             return "Laki-laki"
         }()
-        let ageSuffix = elderly.age > 0 ? " (\(elderly.age) thn)" : ""
+        let ageSuffix = (elderly.age > 0 && !appState.keepElderlyProfileFieldsEmptyUntilEdited) ? " (\(elderly.age) thn)" : ""
         let bloodText = (appState.medicalID.bloodType.isEmpty || appState.medicalID.bloodType == "-") ? "Belum diisi" : appState.medicalID.bloodType
         let hospText = (appState.medicalID.preferredHospital.isEmpty || appState.medicalID.preferredHospital == "-") ? "Belum diisi" : appState.medicalID.preferredHospital
         
@@ -609,7 +630,7 @@ struct AccountAndBackendSettingsView: View {
         }
         editPhone = elderly.phone
         editRelationship = elderly.relationship
-        editTimezone = elderly.timezone.isEmpty ? "Asia/Jakarta" : elderly.timezone
+        editTimezone = elderly.timezone
         editBloodType = appState.medicalID.bloodType == "-" ? "" : appState.medicalID.bloodType
         editPreferredHospital = appState.medicalID.preferredHospital == "-" ? "" : appState.medicalID.preferredHospital
         editPreferredHospitalPhone = appState.medicalID.preferredHospitalPhone
@@ -1245,9 +1266,7 @@ private struct PairedAppleWatchSettingsCard: View {
                     .buttonStyle(.plain)
                 }
             } else {
-                WatchPairingLivePreviewBox(appState: appState) { code in
-                    watchPairingCodeInput = code
-                }
+                WatchPairingLivePreviewBox()
                 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
@@ -1315,57 +1334,22 @@ private struct PairedAppleWatchSettingsCard: View {
 }
 
 private struct WatchPairingLivePreviewBox: View {
-    @Bindable var appState: EloraAppState
-    let onFillCode: (String) -> Void
-    
     var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Label("Kode Pairing Jam", systemImage: "applewatch.radiowaves.left.and.right")
+        HStack(spacing: 12) {
+            Image(systemName: "applewatch.radiowaves.left.and.right")
+                .font(.title2)
+                .foregroundStyle(EloraTheme.primary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Kode 6 Digit Hanya Muncul di Layar Jam")
                     .font(.caption.bold())
-                    .foregroundStyle(EloraTheme.primary)
-                Spacer()
-                Button {
-                    appState.regenerateWatchPairingCode()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.clockwise")
-                        Text("\(appState.watchPairingCodeCountdown)d")
-                    }
-                    .font(.caption2.bold())
-                    .foregroundStyle(EloraTheme.primary)
-                }
-                .buttonStyle(.plain)
-            }
-            
-            HStack(spacing: 8) {
-                ForEach(Array(appState.currentWatchPairingCode.enumerated()), id: \.offset) { _, digit in
-                    Text(String(digit))
-                        .font(.system(size: 20, weight: .black, design: .monospaced))
-                        .foregroundStyle(EloraTheme.primary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(EloraTheme.cardBorder, lineWidth: 1.2)
-                        )
-                }
-            }
-            
-            HStack {
-                Text("Kode berubah tiap 30 detik")
+                    .foregroundStyle(.primary)
+                Text("Lihat 6 digit kode penyambungan pada layar Apple Watch lansia (atau ketuk 'Lihat Layar Apple Watch' di bawah), lalu masukkan kodenya di sini.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                Spacer()
-                Button("Gunakan Kode Ini") {
-                    onFillCode(appState.currentWatchPairingCode)
-                }
-                .font(.caption2.bold())
-                .foregroundStyle(EloraTheme.primary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(EloraTheme.primarySoft.opacity(0.75))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
